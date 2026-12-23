@@ -24,6 +24,7 @@
   let engine = null; // for single positions, started when first needed
   let progress = null; // an unfinished result for the current position
   let practice = null;
+  let openedGame = null; // as read from the PGN, for exporting
   let players = null; // { w: { name, rating, score }, b: ... } once a game is open
   let walkTimer = null;
   let stale = true; // whether the move list, graph and summary need drawing again
@@ -150,6 +151,7 @@
     progress = null;
     playerColor = color;
     players = readPlayers(game);
+    openedGame = game;
     $('players').textContent = `${White} vs ${Black}`;
     $('details').textContent = [game.result === '*' ? null : game.result, date, event]
       .filter((part) => part && !part.startsWith('?')).join(', ');
@@ -511,8 +513,12 @@
     $('reason').textContent = reason;
     $('reason').hidden = !reason;
 
-    // After a poor move, show what would have been better; otherwise what comes next.
+    // After a poor move, show how it is punished and what would have been better;
+    // otherwise what comes next.
     const { parent } = current;
+    const punished = Boolean(review && review.isBad && result && result.line.length > 0);
+    $('punished').hidden = !punished;
+    $('punished').textContent = punished ? `What goes wrong: ${writeLine(current.position, result.line)}` : '';
     if (review && review.isBad) {
       $('line').textContent = `Better: ${writeLine(parent.position, parent.result.line)}`;
     } else if (result && result.line.length > 0) {
@@ -612,10 +618,40 @@
       return row;
     }));
 
+    $('export').disabled = job !== null || !complete;
     const none = ChessAnalysis.mistakes(tree, ['w', 'b']).length === 0;
     $('practise').disabled = job !== null || none;
     $('practise').textContent = complete && none ? 'No mistakes to practise' : 'Practise mistakes';
   }
+
+  // ---- Exporting ----
+
+  $('export').addEventListener('click', () => {
+    $('export-text').value = ChessExport.toPGN(tree, openedGame.headers, openedGame.result);
+    $('export-message').textContent = '';
+    $('export-dialog').showModal();
+    $('export-text').setSelectionRange(0, 0);
+    $('export-text').scrollTop = 0;
+  });
+  ChessBoard.closeOnOutsideClick($('export-dialog'));
+  $('copy-export').addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText($('export-text').value);
+      $('export-message').textContent = 'Copied.';
+    } catch {
+      $('export-text').select();
+      $('export-message').textContent = 'Press Ctrl+C to copy the selected text.';
+    }
+  });
+  $('save-export').addEventListener('click', () => {
+    const { w, b } = players;
+    const link = element('a', '', '');
+    link.href = URL.createObjectURL(new Blob([$('export-text').value], { type: 'application/x-chess-pgn' }));
+    link.download = `${w.name} vs ${b.name} review`.replace(/[^\p{L}\p{N} _-]/gu, '').slice(0, 80) + '.pgn';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    $('export-message').textContent = `Saved as ${link.download}`;
+  });
 
   // ---- Practising mistakes ----
 

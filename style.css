@@ -439,7 +439,10 @@ main.analysis {
 
 /* Tall enough that the panel doesn't jump as the text changes. */
 #comment { min-height: 5rem; }
-#line { font-size: 0.875rem; }
+#line, #punished { font-size: 0.875rem; }
+#export-dialog { width: min(44rem, 100vw - 2rem); }
+#export-dialog p { margin: 0 0 0.75rem; }
+#export-text { display: block; width: 100%; margin-bottom: 0.75rem; font: 0.8125rem/1.45 Consolas, monospace; resize: vertical; }
 #side-line { margin-top: 0.25rem; }
 #back-to-game { border: 0; padding: 0; background: none; color: var(--accent); font: inherit; text-decoration: underline; cursor: pointer; }
 

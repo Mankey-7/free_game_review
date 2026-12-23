@@ -89,6 +89,7 @@
       <div id="comment" aria-live="polite">
         <p id="verdict"></p>
         <p id="reason" hidden></p>
+        <p id="punished" class="muted" hidden></p>
         <p id="line" class="muted"></p>
         <div id="side-line" hidden>
           <span id="side-moves"></span>
@@ -117,6 +118,7 @@
       <div class="actions">
         <button type="button" id="practise" class="primary">Practise mistakes</button>
         <button type="button" id="another">Analyse another game</button>
+        <button type="button" id="export">Export review</button>
       </div>
     </section>
 
@@ -143,6 +145,20 @@
     </section>
   </main>
 
+  <dialog id="export-dialog" aria-labelledby="export-title">
+    <form method="dialog">
+      <h2 id="export-title">Export review</h2>
+      <p>This is a PGN file with every move's label. Other chess programs can open it too.</p>
+      <textarea id="export-text" rows="14" readonly spellcheck="false" aria-label="Review as PGN"></textarea>
+      <p id="export-message" role="status"></p>
+      <div class="actions">
+        <button type="button" id="copy-export" class="primary">Copy</button>
+        <button type="button" id="save-export">Download</button>
+        <button value="">Close</button>
+      </div>
+    </form>
+  </dialog>
+
   <footer>
     Analysis by <a href="https://stockfishchess.org">Stockfish</a>, using
     <a href="https://github.com/nmrugg/stockfish.js/tree/v19.0.1">Stockfish.js 19.0.1</a>
@@ -154,6 +170,7 @@
   <script src="js/engine.js"></script>
   <script src="js/notation.js"></script>
   <script src="js/analysis.js"></script>
+  <script src="js/export.js"></script>
   <script src="js/stockfish.js"></script>
   <script src="js/chesscom.js"></script>
   <script src="js/board.js"></script>

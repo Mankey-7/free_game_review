@@ -654,6 +654,30 @@
     equal(why('1. e4', 60, 55), '', 'other moves need no explanation');
   });
 
+  test('exporting a review', () => {
+    const tree = treeOf('1. f3 e5 2. g4 Qh4#');
+    const scores = [{ cp: 20 }, { cp: -60 }, { cp: -70 }, mate('b', 1), mate('b', 0)];
+    const best = ['e2e4', 'e7e5', 'd2d4', 'd8h4', null];
+    tree.main.forEach((node, i) => { node.result = { score: scores[i], best: best[i], line: best[i] ? [best[i]] : [] }; });
+    const headers = { White: 'Ann "A" \\ B', Black: 'Bob', Result: '0-1', Annotator: 'someone' };
+    const text = ChessExport.toPGN(tree, headers, '*');
+    const [game, ...others] = ChessNotation.readPGN(text);
+    equal(others.length, 0, 'one game');
+    equal(game.sans, ['f3', 'e5', 'g4', 'Qh4#'], 'moves can be read back');
+    equal([game.headers.White, game.headers.Black, game.result], [headers.White, 'Bob', '0-1']);
+    equal(game.headers.WhiteReview.split(', ').slice(1),
+      ['brilliant 0', 'great 0', 'best 0', 'good 0', 'inaccuracy 1', 'miss 0', 'mistake 0', 'blunder 1']);
+    const has = (part) => equal(text.replace(/\n/g, ' ').includes(part), true, part);
+    has('1. f3 $6 {[%eval -0.60] inaccuracy, 51.8 to 44.5. Better: e4. Then: e5}');
+    has('1... e5 {[%eval -0.70] best, 55.5 to 56.4}');
+    has('2. g4 $4 {[%eval #-1] blunder, 43.6 to 2.5. Better: d4. Then: Qh4#}');
+    has('2... Qh4# {best, 97.5 to 97.5} 0-1');
+    equal(text.split('\n\n')[1].split('\n').every((line) => line.length <= 80), true, 'short lines');
+    const black = treeOf(withFEN('6k1/8/8/8/8/8/8/K6R b - - 0 5', 'Kf7'));
+    black.main.forEach((node) => { node.result = { score: { cp: 900 }, best: 'g8g7', line: [] }; });
+    equal(ChessExport.toPGN(black, {}, '*').includes('5... Kf7 {[%eval 9.00] good'), true, 'Black to start');
+  });
+
   // ---- Reading Stockfish's answers ----
 
   test('a late warning that a score has changed is used', () => {
