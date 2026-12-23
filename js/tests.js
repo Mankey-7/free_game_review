@@ -583,7 +583,7 @@
     equal(ChessAnalysis.openingOf(swapped.main[6]), 'Nimzo-Indian Defense', 'another move order');
     equal(ChessOpenings.has(ChessEngine.fromFEN('4k3/8/8/8/8/8/4P3/4K3 w - - 0 1')), false);
   });
-  test('book moves: a poor one is still called poor', () => {
+  test('book moves: only a blunder is still called one', () => {
     const review = (options) => {
       const node = judged('1. e4 e5', options);
       node.isBook = true;
@@ -594,7 +594,7 @@
     equal(label({ after: 60 }), 'book', 'not best');
     equal(label({ before: 60, after: 54, best: false }), 'book', 'an inaccuracy');
     equal(review({ before: 60, after: 54, best: false }).isBad, false);
-    equal(label({ before: 60, after: 50, best: false }), 'mistake');
+    equal(label({ before: 60, after: 40, best: false }), 'book', 'a gambit Stockfish dislikes');
     equal(label({ before: 60, after: 30, best: false }), 'blunder');
     equal(review({ after: 60 }).asks, 0, 'no more questions');
   });

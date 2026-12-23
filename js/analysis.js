@@ -318,8 +318,9 @@ const ChessAnalysis = (() => {
     let rating = badRating(node);
     if (!rating) rating = goodRating(node);
     else if (rating !== 'inaccuracy' && isMiss(node)) rating = 'miss';
-    // Playing a known opening isn't finding a move, but some openings are plain bad.
-    const inBook = node.isBook && !['miss', 'mistake', 'blunder'].includes(rating);
+    // Theory is neither found nor a mistake, even in a gambit that Stockfish dislikes.
+    // Only a blunder, such as 2. g4 in the fool's mate, is worth pointing out.
+    const inBook = node.isBook && rating !== 'blunder';
     if (inBook) rating = null;
     // The only legal move deserves neither praise nor blame.
     const quiet = otherMoves(node).length === 0 ? 'forced' : isBest(node) ? 'best'
