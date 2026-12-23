@@ -17,7 +17,7 @@ const ChessAnalysis = (() => {
   // Points of win chance lost, worst first.
   const CUTOFFS = [[25, 'blunder'], [7.5, 'mistake'], [5, 'inaccuracy']];
   const CLOSE_CALL = 5; // points either side of a blunder that deserve a second look
-  const ACCURACY_DECAY = 0.09; // how fast a move's accuracy falls with each point lost
+  const ACCURACY_DECAY = 0.18; // how fast a move's accuracy falls with each point lost
   const BAD = ['miss', 'inaccuracy', 'mistake', 'blunder'];
 
   // What it takes to earn a good label, in points of win chance unless noted.
@@ -73,20 +73,20 @@ const ChessAnalysis = (() => {
 
   // ---- Accuracy ----
 
-  // Both chances are for the player who moved.
-  const moveAccuracy = (before, after) => 100 * Math.exp(-ACCURACY_DECAY * Math.max(0, before - after));
+  // Both chances are for the player who moved. An excellent move is as good as the best.
+  const moveAccuracy = (before, after) => 100 * Math.exp(-ACCURACY_DECAY * Math.max(0, before - after - NEARLY_BEST));
 
-  // Takes the score of every position in order. Averaging fourth roots makes bad moves
+  // Takes the score of every position in order. Averaging square roots makes bad moves
   // hurt more than a plain average would, without one disaster ruining a good game.
-  // Tuned on 19 games that Chess.com had given accuracy scores.
+  // Tuned on 20 games that Chess.com had given accuracy scores.
   function gameAccuracy(scores, startColor) {
     const roots = { w: [], b: [] };
     for (let i = 1; i < scores.length; i++) {
       const color = (i % 2 === 1) === (startColor === 'w') ? 'w' : 'b';
       const accuracy = moveAccuracy(winPercentFor(scores[i - 1], color), winPercentFor(scores[i], color));
-      roots[color].push(Math.max(1, accuracy) ** 0.25);
+      roots[color].push(Math.sqrt(Math.max(1, accuracy)));
     }
-    const overall = (list) => (list.length > 0 ? Math.min(100, mean(list) ** 4) : null);
+    const overall = (list) => (list.length > 0 ? Math.min(100, mean(list) ** 2) : null);
     return { w: overall(roots.w), b: overall(roots.b) };
   }
 
