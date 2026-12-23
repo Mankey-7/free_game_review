@@ -764,6 +764,46 @@
     await includes(problem({ '/archives': new TypeError('Failed to fetch') }), 'connection');
     await includes(problem({}, '../x'), 'Enter a Chess.com username');
   });
+  await test('Chess.com: game links', () => {
+    const live = { type: 'live', id: 190561396560, username: null };
+    for (const link of ['https://www.chess.com/game/live/190561396560', 'chess.com/game/190561396560',
+      ' https://www.chess.com/analysis/game/live/190561396560/review?move=3 ', 'https://www.chess.com/live/game/190561396560',
+      'https://www.chess.com/analysis/game/live/190561396560?tab=review']) equal(ChessCom.readLink(link), live, link);
+    equal(ChessCom.readLink('https://www.chess.com/game/live/12?username=Ann_b'), { type: 'live', id: 12, username: 'Ann_b' });
+    equal(ChessCom.readLink('https://www.chess.com/game/daily/77'), { type: 'daily', id: 77, username: null });
+    equal(ChessCom.readLink('https://www.chess.com/daily/game/77').type, 'daily');
+    for (const text of ['ann', '', '1. e4 e5', 'https://lichess.org/abcdefgh', 'https://www.chess.com/member/ann',
+      'https://notchess.com/game/live/12', 'https://www.chess.com/game/live/x']) equal(ChessCom.readLink(text), null, text);
+  });
+  await test('Chess.com: finding the game behind a link', async () => {
+    const at = (id, extra = {}) => online('Ann', 'Bob', { url: `https://www.chess.com/game/${extra.type || 'live'}/${id}`, ...extra });
+    const months = { archives: ['01', '02', '03', '04'].map((m) => `${site}2024/${m}`) };
+    const replies = {
+      '/archives': months,
+      '/2024/01': { games: [at(10), at(5, { type: 'daily' })] },
+      '/2024/02': { games: [at(20), at(21, { rules: 'chess960' })] },
+      '/2024/03': { games: [] },
+      '/2024/04': { games: [at(40), at(41)] },
+    };
+    const find = async (id, type = 'live') => {
+      const { request, asked } = fakeSite(replies);
+      try {
+        const game = await ChessCom.gameByLink({ type, id }, 'Bob', { request });
+        return [game.color, asked.length];
+      } catch (error) {
+        return [error.message, asked.length];
+      }
+    };
+    // The site only knows Ann, so ask for her games under Bob's name.
+    replies['/bob/games/archives'] = months;
+    equal(await find(41), ['b', 2], 'newest month');
+    equal(await find(20), ['b', 4], 'past an empty month');
+    equal(await find(5, 'daily'), ['b', 5], 'daily games have their own numbers');
+    const [missing, requests] = await find(30);
+    equal([missing.includes("isn't among"), requests], [true, 4], 'stops at older games');
+    equal((await find(21))[0].includes('standard chess'), true, 'variant');
+    equal((await find(10, 'daily'))[0].includes("isn't among"), true, 'same number, other type');
+  });
   await test('Chess.com: time controls', () => {
     equal(['600', '180+2', '30', '1/86400', '1/259200', '-'].map((t) => ChessCom.describeTime(t, 'x')),
       ['10 min x', '3 min + 2 sec x', '30 sec x', '1 day per move', '3 days per move', 'x']);

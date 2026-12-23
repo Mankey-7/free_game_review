@@ -43,6 +43,15 @@
         </div>
       </form>
 
+      <form id="link-form">
+        <label class="field" for="link">Or a Chess.com game link</label>
+        <div class="row">
+          <input id="link" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="chess.com/game/live/..." aria-describedby="link-note" required>
+          <button type="submit">Analyse</button>
+        </div>
+        <p id="link-note" class="muted">Also needs the username of either player, above.</p>
+      </form>
+
       <form id="pgn-form">
         <label class="field" for="pgn">Or paste a game in PGN format</label>
         <textarea id="pgn" rows="7" spellcheck="false" placeholder="1. e4 e5 2. Nf3 Nc6 ..."></textarea>

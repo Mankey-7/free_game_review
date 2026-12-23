@@ -5,6 +5,7 @@
   const LIMIT = 'nodes 400000'; // how hard to think about each position
   const LINE_LENGTH = 8; // moves of best play to show
   const MAX_LISTED = 200;
+  const USERNAME_KEY = 'chess-username';
   const WALK_STEP = 170; // milliseconds between moves while showing the analysis at work
   // In the order of the summary table. Which of them are bad is up to ChessAnalysis.
   const SYMBOLS = { brilliant: '!!', great: '!', miss: '\u2715', inaccuracy: '?!', mistake: '?', blunder: '??' };
@@ -182,6 +183,12 @@
 
   $('chesscom-form').addEventListener('submit', async (event) => {
     event.preventDefault();
+    if (ChessCom.readLink($('username').value)) { // pasted into the wrong box
+      $('link').value = $('username').value;
+      $('username').value = '';
+      openLink();
+      return;
+    }
     const number = ++loadNumber;
     listGames([]);
     showMessage('Fetching games from Chess.com…');
@@ -189,6 +196,7 @@
       const games = await ChessCom.recentGames($('username').value);
       if (number !== loadNumber) return;
       showMessage('Choose a game.');
+      rememberUsername($('username').value);
       listGames(games.map((game) => ({
         title: `${game.white} vs ${game.black}`,
         details: [game.result, game.date.toLocaleDateString(), game.time].join(', '),
@@ -198,6 +206,54 @@
       if (number === loadNumber) showMessage(error.message, true);
     }
   });
+
+  async function openLink() {
+    const number = ++loadNumber;
+    listGames([]);
+    const link = ChessCom.readLink($('link').value);
+    if (!link) {
+      showMessage('That isn\u2019t a Chess.com game link. It should look like chess.com/game/live/123456.', true);
+      return;
+    }
+    const username = link.username || $('username').value.trim();
+    if (!username) {
+      showMessage('Enter the username of either player, then press Analyse again.', true);
+      $('username').focus();
+      return;
+    }
+    showMessage('Looking for the game on Chess.com…');
+    try {
+      const game = await ChessCom.gameByLink(link, username, {
+        onMonth(month) {
+          if (number === loadNumber) showMessage(`Looking for the game on Chess.com, in ${month}…`);
+        },
+      });
+      if (number !== loadNumber) return;
+      rememberUsername(username);
+      openGame(ChessNotation.readPGN(game.pgn)[0], game.color);
+      $('link').value = '';
+    } catch (error) {
+      if (number === loadNumber) showMessage(error.message, true);
+    }
+  }
+  $('link-form').addEventListener('submit', (event) => {
+    event.preventDefault();
+    openLink();
+  });
+
+  function rememberUsername(name) {
+    $('username').value = name.trim();
+    try {
+      localStorage.setItem(USERNAME_KEY, name.trim());
+    } catch {
+      // It just won't be filled in next time.
+    }
+  }
+  try {
+    $('username').value = localStorage.getItem(USERNAME_KEY) || '';
+  } catch {
+    // Storage is blocked.
+  }
 
   $('another').addEventListener('click', () => {
     stopAnalysis();
