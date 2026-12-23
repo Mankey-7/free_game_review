@@ -121,6 +121,7 @@
   }
 
   function openPGN(text) {
+    if (openPastedLink($('pgn'), text)) return;
     loadNumber++;
     listGames([]);
     showMessage('');
@@ -183,12 +184,7 @@
 
   $('chesscom-form').addEventListener('submit', async (event) => {
     event.preventDefault();
-    if (ChessCom.readLink($('username').value)) { // pasted into the wrong box
-      $('link').value = $('username').value;
-      $('username').value = '';
-      openLink();
-      return;
-    }
+    if (openPastedLink($('username'), $('username').value)) return;
     const number = ++loadNumber;
     listGames([]);
     showMessage('Fetching games from Chess.com…');
@@ -206,6 +202,15 @@
       if (number === loadNumber) showMessage(error.message, true);
     }
   });
+
+  // Handles a game link pasted into another box. Returns whether it was one.
+  function openPastedLink(box, text) {
+    if (!ChessCom.readLink(text)) return false;
+    $('link').value = text.trim();
+    box.value = '';
+    openLink();
+    return true;
+  }
 
   async function openLink() {
     const number = ++loadNumber;
