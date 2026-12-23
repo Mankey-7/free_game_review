@@ -398,7 +398,7 @@ main.analysis {
 @keyframes rise { from { opacity: 0; transform: translateY(8px); } }
 
 .analysis .panel { height: calc(var(--board-size) + 7rem); gap: 0.75rem; }
-.analyzing :is(#graph, #comment, #summary, .actions) { display: none; }
+.analyzing :is(#graph, #comment, #summary, #no-elo, .actions) { display: none; }
 #progress-text { margin-bottom: 0.25rem; }
 .panel form { margin: 0 0 0.75rem; }
 .panel textarea { display: block; width: 100%; margin: 0.25rem 0 0.5rem; resize: vertical; font-size: 0.875rem; }
@@ -488,6 +488,10 @@ main.analysis {
 #summary { border-collapse: collapse; font-size: 0.9375rem; }
 #summary th, #summary td { padding: 0.1rem 0.5rem; text-align: right; font-variant-numeric: tabular-nums; }
 #summary tbody th { padding-left: 0; font-weight: 400; text-align: left; }
+
+#no-elo { max-width: 38rem; color: var(--muted); font-size: 0.875rem; }
+#no-elo summary { width: fit-content; cursor: pointer; }
+#no-elo p { margin: 0.35rem 0 0; }
 #practice-feedback { min-height: 4.5rem; margin-top: 0.75rem; font-weight: 600; }
 
 /* ---- Analysis board ---- */
