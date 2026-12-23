@@ -233,6 +233,201 @@
     play(ChessGame.create({ storage: { getItem: fail, setItem: fail } }), 'e2e4');
   });
 
+  // ---- Reading moves and PGN files ----
+
+  // The layout of a real Chess.com export, with the names changed.
+  const CHESSCOM_PGN = `[Event "Live Chess"]
+[Site "Chess.com"]
+[Date "2024.01.01"]
+[White "Ann"]
+[Black "Bob"]
+[Result "1-0"]
+[TimeControl "60+1"]
+
+1. e4 {[%clk 0:01:01]} 1... c5 {[%clk 0:01:01]} 2. Nc3 {[%clk 0:01:01.3]} 2... e6 {[%clk 0:01:01.3]} 3. g3 3... d5 4. exd5 4... exd5 5. Bg2 5... Nf6 6. Nf3 6... Nc6 7. d4 7... cxd4 8. Nxd4 8... Nxd4 9. Qxd4 9... Be6 10. Bg5 10... Be7 11. O-O-O {[%clk 0:01:00.1]} 11... O-O {[%clk 0:00:54.7]} 12. h4 12... h6 13. f4 13... hxg5 14. hxg5 14... Nh7 15. Bxd5 15... Bxd5 16. Nxd5 16... Bxg5 17. fxg5 17... Nxg5 18. Qh4 18... f6 19. Qh8+ 19... Kf7 20. Qh5+ {[%clk 0:00:23.7]} 1-0
+`;
+  const readOne = (pgn) => ChessNotation.playOut(ChessNotation.readPGN(pgn)[0]);
+  const sansOf = (pgn) => ChessNotation.readPGN(pgn)[0].sans;
+  const refuses = (run, expected) => {
+    let message = null;
+    try {
+      run();
+    } catch (error) {
+      message = error.message;
+    }
+    if (message === null || !message.includes(expected)) {
+      throw new Error(`expected an error with "${expected}", got ${message}`);
+    }
+  };
+
+  test('PGN: a Chess.com game with clock times', () => {
+    const [game] = ChessNotation.readPGN(CHESSCOM_PGN);
+    equal(game.headers.White, 'Ann');
+    equal(game.result, '1-0');
+    equal(game.sans.length, 39);
+    const { positions } = ChessNotation.playOut(game);
+    equal(ChessEngine.toFEN(positions.at(-1)).split(' ')[0], 'r2q1r2/pp3kp1/5p2/3N2nQ/8/6P1/PPP5/2KR3R');
+  });
+  test('PGN: comments, variations and codes are skipped', () => {
+    equal(sansOf('1.e4! {good (really) 1. d4} e5 $1 (1...c5 2.Nf3 (2.c3 d5) d6) 2. Nf3 ; rest 2. f4\n2... Nc6 *'),
+      ['e4!', 'e5', 'Nf3', 'Nc6']);
+    equal(sansOf('% ignored 1. d4\n1. e4 e.p. e5'), ['e4', 'e5']);
+  });
+  test('PGN: castling, promotion and notation styles', () => {
+    const last = (fen, san) =>
+      ChessEngine.toFEN(readOne(`[SetUp "1"]\n[FEN "${fen}"]\n\n1. ${san}`).positions.at(-1)).split(' ')[0];
+    const castle = 'r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1';
+    for (const san of ['O-O', '0-0', 'O-O+']) equal(last(castle, san), 'r3k2r/8/8/8/8/8/8/R4RK1', san);
+    equal(last(castle, '0-0-0'), 'r3k2r/8/8/8/8/8/8/2KR3R');
+    const promote = '8/4P3/8/8/8/k7/8/K7 w - - 0 1';
+    for (const san of ['e8=N', 'e8N', 'e8(N)', 'e7e8n']) equal(last(promote, san), '4N3/8/8/8/8/k7/8/K7', san);
+    equal(last(ChessEngine.START_FEN, 'Ng1-f3'), 'rnbqkbnr/pppppppp/8/8/8/5N2/PPPPPPPP/RNBQKB1R');
+  });
+  test('PGN: a custom start with Black to move', () => {
+    equal(readOne('[FEN "4k3/8/8/8/8/8/4P3/4K3 b - - 0 12"]\n\n12... Kd7 13. e4 *').moves.length, 2);
+  });
+  test('PGN: several games in one file', () => {
+    const games = ChessNotation.readPGN(
+      '[White "A"]\n\n1. e4 e5 1-0\n\n[White "B"]\n\n1. d4 *\n\n[White "C"]\n[Black "D"]\n\n0-1');
+    equal(games.map((g) => [g.headers.White, g.sans.length, g.result]),
+      [['A', 2, '1-0'], ['B', 1, '*'], ['C', 0, '0-1']]);
+    equal(ChessNotation.readPGN('  \n').length, 0, 'empty text');
+  });
+  test('PGN: games may continue after a threefold repetition', () => {
+    equal(readOne('Nf3 Nf6 Ng1 Ng8 '.repeat(3) + 'e4 e5').moves.length, 14);
+  });
+  test('PGN: errors say which move is wrong', () => {
+    refuses(() => readOne('1. e4 e5 2. Ke3'), '2. Ke3');
+    refuses(() => readOne('1. e4 Qxz9'), '1... Qxz9');
+    refuses(() => readOne('[FEN "4k3/8/8/8/8/8/8/RN2KN2 w - - 0 1"]\n1. Nd2'), 'Nd2');
+    refuses(() => readOne('hello there'), 'hello');
+    refuses(() => readOne('[Variant "Atomic"]\n1. e4'), 'standard chess');
+  });
+  test('PGN: impossible starting positions are refused', () => {
+    for (const fen of ['nonsense', '8/8/8/8/8/8/8/8 w - - 0 1', '4k3/8/8/8/8/8/8/4K2P w - - 0 1',
+      '4k3/8/8/8/8/8/8/4RK2 w - - 0 1', '4k3/8/8/8/8/8/8/4K3 x - - 0 1']) {
+      refuses(() => readOne(`[FEN "${fen}"]\n1. e4`), 'starting position');
+    }
+  });
+  test('PGN: starting positions are tidied up', () => {
+    const pos = readOne('[FEN "4k3/8/8/8/8/8/8/4K2R w KQkq e6"]\n*').positions[0];
+    equal(ChessEngine.toFEN(pos), '4k3/8/8/8/8/8/8/4K2R w K - 0 1');
+  });
+
+  // ---- Rating moves ----
+
+  const near = (actual, expected, margin = 0.05) => {
+    if (!(Math.abs(actual - expected) <= margin)) throw new Error(`expected about ${expected}, got ${actual}`);
+  };
+  // The score, for White, that gives this chance of winning.
+  const cpFor = (percent) => Math.log(percent / (100 - percent)) / 0.00368208;
+  const mate = (winner, moves) => ({ mate: moves, winner });
+
+  test('win chances', () => {
+    near(ChessAnalysis.winPercent({ cp: 0 }), 50);
+    near(ChessAnalysis.winPercent({ cp: 100 }), 59.1);
+    near(ChessAnalysis.winPercent({ cp: -100 }), 40.9);
+    near(ChessAnalysis.winPercent({ cp: 5000 }), 97.5);
+    equal(ChessAnalysis.winPercent(mate('w', 3)), ChessAnalysis.winPercent({ cp: 1000 }));
+    equal(ChessAnalysis.winPercent(mate('b', 0)), ChessAnalysis.winPercent({ cp: -1000 }));
+  });
+  test("Stockfish scores are turned to White's point of view", () => {
+    equal(ChessAnalysis.whiteScore({ cp: 30 }, 'w'), { cp: 30 });
+    equal(ChessAnalysis.whiteScore({ cp: 30 }, 'b'), { cp: -30 });
+    equal(ChessAnalysis.whiteScore({ mate: 2 }, 'b'), mate('b', 2));
+    equal(ChessAnalysis.whiteScore({ mate: -2 }, 'b'), mate('w', 2));
+    equal(ChessAnalysis.whiteScore({ mate: 0 }, 'w'), mate('b', 0));
+  });
+  test('rating cut-offs, for both colours', () => {
+    const cases = [[4.9, null], [5.1, 'inaccuracy'], [9.9, 'inaccuracy'], [10.1, 'mistake'],
+      [14.9, 'mistake'], [15.1, 'blunder']];
+    for (const [lost, rating] of cases) {
+      equal(ChessAnalysis.rate({ cp: 0 }, { cp: cpFor(50 - lost) }, 'w'), rating, `White loses ${lost}`);
+      equal(ChessAnalysis.rate({ cp: 0 }, { cp: cpFor(50 + lost) }, 'b'), rating, `Black loses ${lost}`);
+    }
+    equal(ChessAnalysis.rate({ cp: 0 }, { cp: 500 }, 'w'), null, 'improving');
+    equal(ChessAnalysis.rate({ cp: 2000 }, { cp: 1100 }, 'w'), null, 'still winning easily');
+  });
+  test('rating moves that allow or miss checkmate', () => {
+    const rate = ChessAnalysis.rate;
+    equal(rate({ cp: 0 }, mate('b', 3), 'w'), 'blunder', 'allowed');
+    equal(rate({ cp: -800 }, mate('b', 3), 'w'), 'mistake', 'allowed when losing');
+    equal(rate({ cp: -1100 }, mate('b', 3), 'w'), 'inaccuracy', 'allowed when lost');
+    equal(rate({ cp: 1100 }, mate('w', 3), 'b'), 'inaccuracy', 'allowed by Black');
+    equal(rate(mate('w', 2), { cp: 100 }, 'w'), 'blunder', 'missed');
+    equal(rate(mate('w', 2), { cp: 800 }, 'w'), 'mistake', 'missed, still better');
+    equal(rate(mate('w', 2), { cp: 1100 }, 'w'), 'inaccuracy', 'missed, still winning');
+    equal(rate(mate('b', 2), mate('w', 2), 'b'), 'blunder', 'missed and allowed');
+    equal(rate(mate('w', 2), mate('w', 5), 'w'), null, 'slower mate');
+    equal(rate(mate('b', 2), mate('b', 1), 'w'), null, 'already lost');
+    equal(rate({ cp: 50 }, mate('w', 0), 'w'), null, 'giving mate');
+  });
+  test('accuracy of a move', () => {
+    near(ChessAnalysis.moveAccuracy(50, 60), 100);
+    near(ChessAnalysis.moveAccuracy(60, 50), 64.6, 0.3);
+    near(ChessAnalysis.moveAccuracy(70, 50), 41, 0.4);
+    near(ChessAnalysis.moveAccuracy(100, 0), 0, 0.01);
+  });
+  test('accuracy of a game', () => {
+    const accuracy = ChessAnalysis.gameAccuracy;
+    const flat = Array(21).fill({ cp: 20 });
+    near(accuracy(flat, 'w').w, 100);
+    near(accuracy(flat, 'w').b, 100);
+    // Black blunders on move 10 of 20.
+    const blunder = [...Array(10).fill({ cp: 0 }), ...Array(11).fill({ cp: 600 })];
+    near(accuracy(blunder, 'w').w, 100);
+    equal(accuracy(blunder, 'w').b < 80, true, 'Black is marked down');
+    near(accuracy(blunder.map((s) => ({ cp: -s.cp })), 'b').b, 100);
+    equal(accuracy([{ cp: 0 }], 'w'), { w: null, b: null }, 'no moves');
+    equal(accuracy([{ cp: 0 }, { cp: 0 }], 'w'), { w: 100, b: null }, 'one move');
+  });
+
+  // ---- The tree of moves ----
+
+  const treeOf = (pgn) => ChessAnalysis.createTree(readOne(pgn));
+
+  test('trying another move leaves the game unchanged', () => {
+    const tree = treeOf('1. e4 e5 2. Nf3');
+    const [start, e4] = tree.main;
+    const find = (from, to) =>
+      ChessEngine.legalMoves(start.position).find((m) => m.from === sq(from) && m.to === sq(to));
+    equal(tree.add(start, find('e2', 'e4')) === e4, true, 'same move follows the game');
+    const side = tree.add(start, find('d2', 'd4'));
+    equal([side.san, side.inGame, side.parent === start], ['d4', false, true]);
+    equal(tree.add(start, find('d2', 'd4')) === side, true, 'same side move is reused');
+    equal(tree.main.map((n) => n.san), [null, 'e4', 'e5', 'Nf3']);
+    equal(ChessAnalysis.uciPosition(tree.main[2]), `fen ${ChessEngine.START_FEN} moves e2e4 e7e5`);
+    equal(ChessAnalysis.uciPosition(start), `fen ${ChessEngine.START_FEN}`);
+  });
+  test('finished positions need no engine', () => {
+    const final = (fen) => ChessAnalysis.finalResult(ChessEngine.fromFEN(fen));
+    equal(ChessAnalysis.finalResult(treeOf('1. f3 e5 2. g4 Qh4#').main.at(-1).position).score, mate('b', 0));
+    equal(final(ChessEngine.START_FEN), null);
+    equal(final('7k/5Q2/6K1/8/8/8/8/8 b - - 0 1').score, { cp: 0 }, 'stalemate');
+    equal(final('4k3/8/8/8/8/8/8/4K3 w - - 0 1').score, { cp: 0 }, 'bare kings');
+  });
+  test('reviewing a game', () => {
+    const tree = treeOf('1. f3 e5 2. g4 Qh4#');
+    const scores = [{ cp: 20 }, { cp: -60 }, { cp: -70 }, mate('b', 1), mate('b', 0)];
+    const best = ['e2e4', 'e7e5', 'd2d4', 'd8h4', null];
+    tree.main.forEach((node, i) => { node.result = { score: scores[i], best: best[i], line: [] }; });
+    equal(tree.main.slice(1).map((n) => ChessAnalysis.review(n).rating), ['inaccuracy', null, 'blunder', null]);
+    equal(ChessAnalysis.review(tree.main[2]).isBest, true, 'e5 was best');
+    equal(ChessAnalysis.review(tree.main[1]).bestSan, 'e4');
+    equal(ChessAnalysis.mistakes(tree, ['w', 'b']).map((n) => n.san), ['g4']);
+    equal(ChessAnalysis.mistakes(tree, ['b']).length, 0);
+    // Scores can wobble, but Stockfish's own choice is never marked down.
+    tree.main[2].result.score = { cp: 300 };
+    equal(ChessAnalysis.review(tree.main[2]).rating, null);
+    tree.main[1].result = null;
+    equal(ChessAnalysis.review(tree.main[2]), null, 'not analysed yet');
+  });
+  test('lines of best play are written in notation', () => {
+    const start = ChessEngine.fromFEN(ChessEngine.START_FEN);
+    equal(ChessAnalysis.lineToSan(start, ['f2f3', 'e7e5', 'g2g4', 'd8h4']), ['f3', 'e5', 'g4', 'Qh4#']);
+    equal(ChessAnalysis.lineToSan(start, ['e2e4', 'e2e4']), ['e4'], 'stops at an impossible move');
+  });
+
   // ---- Computer opponent ----
 
   test('the computer always chooses a legal move', () => {

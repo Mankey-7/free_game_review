@@ -1,0 +1,3 @@
+# Keep the engine files byte-for-byte as published.
+vendor/** -text
+*.bat text eol=crlf

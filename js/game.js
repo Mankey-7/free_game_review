@@ -1,37 +1,12 @@
 /*
- * ChessGame: one game in progress. Keeps the history, writes notation,
- * and saves the moves so the game can be resumed.
+ * ChessGame: one game in progress. Keeps the history and
+ * saves the moves so the game can be resumed.
  */
 const ChessGame = (() => {
   'use strict';
 
   const SAVE_KEY = 'chess-game';
   const VALUE_ORDER = 'qrbnp';
-
-  // Standard notation without the check or mate sign.
-  function describe(move, legal) {
-    if (move.flag === 'castle-k') return 'O-O';
-    if (move.flag === 'castle-q') return 'O-O-O';
-
-    const from = ChessEngine.squareName(move.from);
-    const target = (move.captured ? 'x' : '') + ChessEngine.squareName(move.to);
-    if (move.piece.type === 'p') {
-      const promotion = move.promotion ? '=' + move.promotion.toUpperCase() : '';
-      return (move.captured ? from[0] : '') + target + promotion;
-    }
-
-    // Say which piece moved if another of the same type could go there too.
-    const rivals = legal
-      .filter((m) => m.to === move.to && m.from !== move.from && m.piece.type === move.piece.type)
-      .map((m) => ChessEngine.squareName(m.from));
-    let origin = '';
-    if (rivals.length > 0) {
-      if (rivals.every((name) => name[0] !== from[0])) origin = from[0];
-      else if (rivals.every((name) => name[1] !== from[1])) origin = from[1];
-      else origin = from;
-    }
-    return move.piece.type.toUpperCase() + origin + target;
-  }
 
   // storage is optional and needs only getItem and setItem.
   function create({ fen = ChessEngine.START_FEN, storage = null } = {}) {
@@ -45,11 +20,7 @@ const ChessGame = (() => {
       const key = ChessEngine.positionKey(position, legal);
       const repetitions = 1 + history.filter((entry) => entry.key === key).length;
       const status = ChessEngine.status(position, repetitions, legal);
-      let san = null;
-      if (move) {
-        const mate = status.reason === 'checkmate';
-        san = describe(move, legalBefore) + (mate ? '#' : status.check ? '+' : '');
-      }
+      const san = move ? ChessNotation.toSan(move, legalBefore, status) : null;
       history.push({ position, move, san, legal, key, status });
     }
 
@@ -68,8 +39,7 @@ const ChessGame = (() => {
     }
 
     function save() {
-      const moves = history.slice(1).map(({ move }) =>
-        ChessEngine.squareName(move.from) + ChessEngine.squareName(move.to) + (move.promotion || ''));
+      const moves = history.slice(1).map(({ move }) => ChessNotation.toUci(move));
       try {
         if (storage) storage.setItem(SAVE_KEY, JSON.stringify({ moves }));
       } catch {
