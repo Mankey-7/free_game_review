@@ -3,6 +3,9 @@
   'use strict';
 
   const FLIP_KEY = 'chess-flipped';
+  const COMPUTER_KEY = 'chess-computer';
+  const COMPUTER_COLOR = 'b';
+  const COMPUTER_DELAY = 500; // milliseconds, so its move is easy to follow
   const DRAG_DISTANCE = 5; // pixels the pointer must travel before a press becomes a drag
   const NAMES = { k: 'king', q: 'queen', r: 'rook', b: 'bishop', n: 'knight', p: 'pawn' };
   const COLORS = { w: 'White', b: 'Black' };
@@ -27,18 +30,28 @@
   })();
 
   const game = ChessGame.create({ storage });
-  let flipped = readFlipped();
+  let flipped = readSetting(FLIP_KEY);
+  let vsComputer = readSetting(COMPUTER_KEY);
+  let computerTimer = null;
   let selected = null; // square number, or null
   let focusIndex = 60; // place on screen, 0-63, that the Tab key lands on
   let drag = null;
   let ignoreClick = false;
   let pendingPromotion = null;
 
-  function readFlipped() {
+  function readSetting(key) {
     try {
-      return storage !== null && storage.getItem(FLIP_KEY) === 'yes';
+      return storage !== null && storage.getItem(key) === 'yes';
     } catch {
       return false;
+    }
+  }
+
+  function saveSetting(key, on) {
+    try {
+      if (storage) storage.setItem(key, on ? 'yes' : 'no');
+    } catch {
+      // The setting still applies; it just won't be remembered.
     }
   }
 
@@ -82,7 +95,7 @@
         light: (sq + Math.floor(sq / 8)) % 2 === 0,
         dark: (sq + Math.floor(sq / 8)) % 2 === 1,
         occupied: piece !== null,
-        movable: game.movesFrom(sq).length > 0,
+        movable: playerMovesFrom(sq).length > 0,
         selected: sq === selected,
         target: isTarget,
         last: lastMove !== null && (sq === lastMove.from || sq === lastMove.to),
@@ -121,13 +134,16 @@
       case 'insufficient': return 'Draw: not enough pieces left to checkmate';
       case 'repetition': return 'Draw: same position three times';
       case 'fifty': return 'Draw: 50 moves without a capture or pawn move';
-      default: return `${COLORS[position.turn]} to move${status.check ? ', in check' : ''}`;
+      default:
+        if (computerToMove()) return `Computer is thinking${status.check ? ', in check' : ''}`;
+        return `${COLORS[position.turn]} to move${status.check ? ', in check' : ''}`;
     }
   }
 
   function renderPanel() {
     $('status').textContent = statusText();
     $('undo').disabled = game.moves.length === 0;
+    $('opponent').textContent = vsComputer ? 'Play with two players' : 'Play against computer';
 
     for (const color of ['w', 'b']) {
       const el = $(`captured-${color}`);
@@ -167,20 +183,46 @@
 
   // ---- Making moves ----
 
+  function computerToMove() {
+    return vsComputer && !game.status.over && game.position.turn === COMPUTER_COLOR;
+  }
+
+  // The moves the person at the board may make now: none on the computer's turn.
+  function playerMovesFrom(sq) {
+    return computerToMove() ? [] : game.movesFrom(sq);
+  }
+
+  // Call after anything that changes the game or the opponent. Any waiting computer
+  // move is cancelled first, since it would be played on whatever board is there now.
+  function gameChanged() {
+    clearTimeout(computerTimer);
+    select(null);
+    if (computerToMove()) computerTimer = setTimeout(playComputerMove, COMPUTER_DELAY);
+  }
+
+  function playComputerMove() {
+    const move = ChessAI.chooseMove(game.position);
+    if (!move || !game.play(move.from, move.to, move.promotion)) {
+      console.error('ChessAI.chooseMove did not return a legal move:', move);
+      return;
+    }
+    gameChanged();
+  }
+
   function select(sq) {
-    selected = sq !== null && game.movesFrom(sq).length > 0 ? sq : null;
+    selected = sq !== null && playerMovesFrom(sq).length > 0 ? sq : null;
     render();
   }
 
   // Returns true if the move is legal, even if it still needs a promotion choice.
   function attemptMove(from, to) {
-    const options = game.movesFrom(from).filter((m) => m.to === to);
+    const options = playerMovesFrom(from).filter((m) => m.to === to);
     if (options.length === 0) return false;
     if (options[0].promotion) {
       askPromotion(from, to);
     } else {
       game.play(from, to);
-      select(null);
+      gameChanged();
     }
     return true;
   }
@@ -204,7 +246,7 @@
   promotionDialog.addEventListener('close', () => {
     const { from, to } = pendingPromotion;
     if (promotionDialog.returnValue) game.play(from, to, promotionDialog.returnValue);
-    select(null);
+    gameChanged();
   });
   for (const dialog of [promotionDialog, confirmDialog]) {
     dialog.addEventListener('click', (event) => {
@@ -256,7 +298,7 @@
   boardEl.addEventListener('pointerdown', (event) => {
     if (event.button !== 0 || drag) return;
     const sq = squareAt(event);
-    if (sq === null || game.movesFrom(sq).length === 0) return;
+    if (sq === null || playerMovesFrom(sq).length === 0) return;
     drag = { id: event.pointerId, from: sq, x: event.clientX, y: event.clientY, ghost: null };
   });
 
@@ -303,22 +345,26 @@
 
   $('undo').addEventListener('click', () => {
     game.undo();
-    select(null);
+    // Take back the player's move too, or the computer would just move again.
+    if (computerToMove()) game.undo();
+    gameChanged();
   });
 
   $('flip').addEventListener('click', () => {
     flipped = !flipped;
-    try {
-      if (storage) storage.setItem(FLIP_KEY, flipped ? 'yes' : 'no');
-    } catch {
-      // The board still flips; it just won't be remembered.
-    }
+    saveSetting(FLIP_KEY, flipped);
     render();
+  });
+
+  $('opponent').addEventListener('click', () => {
+    vsComputer = !vsComputer;
+    saveSetting(COMPUTER_KEY, vsComputer);
+    gameChanged();
   });
 
   function startNewGame() {
     game.reset();
-    select(null);
+    gameChanged();
   }
   $('new-game').addEventListener('click', () => {
     if (game.moves.length === 0 || game.status.over) {
@@ -332,5 +378,5 @@
     if (confirmDialog.returnValue === 'new') startNewGame();
   });
 
-  render();
+  gameChanged();
 })();

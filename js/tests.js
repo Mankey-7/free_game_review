@@ -233,6 +233,25 @@
     play(ChessGame.create({ storage: { getItem: fail, setItem: fail } }), 'e2e4');
   });
 
+  // ---- Computer opponent ----
+
+  test('the computer always chooses a legal move', () => {
+    const positions = [
+      ChessEngine.START_FEN,
+      'rnb1kbnr/pppp1ppp/8/4p3/5PPq/8/PPPPP2P/RNBQKBNR b KQkq - 1 3',
+      '4k3/8/8/8/8/8/4r3/4K3 w - - 0 1', // in check
+      '8/8/8/8/8/k7/4p3/K7 b - - 0 1', // can promote
+    ];
+    for (const fen of positions) {
+      const pos = ChessEngine.fromFEN(fen);
+      const legal = ChessEngine.legalMoves(pos).map((m) => JSON.stringify(m));
+      for (let i = 0; i < 20; i++) {
+        equal(legal.includes(JSON.stringify(ChessAI.chooseMove(pos))), true, fen);
+      }
+      equal(ChessEngine.toFEN(pos), fen, 'position left unchanged');
+    }
+  });
+
   const summary = `${passed} passed, ${failed} failed`;
   document.getElementById('summary').textContent = summary;
   document.title = summary;
