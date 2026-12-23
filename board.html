@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Set up any chess position and see the best moves from Stockfish.">
+  <title>Analysis board</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="js/theme.js"></script>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='6' fill='%231f6f78'/><path d='M9 26h14v-3h-2l-1-6h2v-3h-2l-1-3a4 4 0 1 0-6 0l-1 3h-2v3h2l-1 6H9z' fill='white'/></svg>">
+</head>
+<body>
+  <nav class="site" aria-label="Pages">
+    <a href="index.html">Analyse</a>
+    <a href="board.html" aria-current="page">Analysis board</a>
+    <a href="play.html">Play</a>
+  </nav>
+
+  <main class="analysis free">
+    <div class="board-area">
+      <div class="board-row">
+        <div id="eval-bar" role="img"><div id="eval-fill"></div><span id="eval-text"></span></div>
+        <div id="board"></div>
+      </div>
+      <div class="actions steps">
+        <button type="button" id="first" aria-label="First move">⏮︎</button>
+        <button type="button" id="back" aria-label="Previous move">◀︎</button>
+        <button type="button" id="forward" aria-label="Next move">▶︎</button>
+        <button type="button" id="last" aria-label="Last move">⏭︎</button>
+        <button type="button" id="flip">Flip board</button>
+      </div>
+    </div>
+
+
+    <section id="explore-view" class="panel" aria-label="Analysis">
+      <h1 id="status" role="status"></h1>
+
+      <fieldset class="choice" id="turn">
+        <legend>Side to move</legend>
+        <label><input type="radio" name="turn" value="w"> White</label>
+        <label><input type="radio" name="turn" value="b"> Black</label>
+        <span id="turn-note" class="muted"></span>
+      </fieldset>
+
+      <div id="best">
+        <div class="row">
+          <label class="check"><input type="checkbox" id="show-best" checked> Show best moves</label>
+          <span id="depth" class="muted"></span>
+        </div>
+        <ol id="lines" aria-label="Best moves"></ol>
+        <p id="engine-error" class="error" role="alert" hidden></p>
+      </div>
+
+      <ol id="moves" aria-label="Moves"></ol>
+      <p id="tried" hidden></p>
+
+      <div class="actions">
+        <button type="button" id="open-setup" class="primary">Set up position</button>
+        <button type="button" id="open-import">Import</button>
+        <button type="button" id="fresh">New board</button>
+        <button type="button" id="copy">Copy position</button>
+      </div>
+      <p id="copy-message" class="muted" role="status"></p>
+    </section>
+
+    <section id="setup-view" class="panel" aria-label="Set up a position" hidden>
+      <h1>Set up a position</h1>
+      <p class="muted">Drag pieces on the board, or choose one here and click squares to place it. Drag a piece off the board to remove it.</p>
+      <div id="palette" role="group" aria-label="Pieces"></div>
+
+      <fieldset class="choice">
+        <legend>Side to move</legend>
+        <label><input type="radio" name="setup-turn" value="w"> White</label>
+        <label><input type="radio" name="setup-turn" value="b"> Black</label>
+      </fieldset>
+      <fieldset class="choice" id="castling">
+        <legend>Can still castle</legend>
+          <label><input type="checkbox" name="castling" value="K"> White, king side</label>
+          <label><input type="checkbox" name="castling" value="Q"> White, queen side</label>
+          <label><input type="checkbox" name="castling" value="k"> Black, king side</label>
+          <label><input type="checkbox" name="castling" value="q"> Black, queen side</label>
+      </fieldset>
+
+      <div class="actions">
+        <button type="button" id="setup-start">Starting position</button>
+        <button type="button" id="setup-clear">Clear board</button>
+      </div>
+      <p id="setup-problem" class="error" role="status"></p>
+      <div class="actions">
+        <button type="button" id="setup-done" class="primary">Analyse position</button>
+        <button type="button" id="setup-cancel">Cancel</button>
+      </div>
+    </section>
+  </main>
+
+  <dialog id="import-dialog" aria-labelledby="import-title">
+    <form id="import-form" method="dialog">
+      <h2 id="import-title">Import a position</h2>
+      <label class="field" for="import-text">Paste a position (FEN) or a game (PGN). A game opens at its last move.</label>
+      <textarea id="import-text" rows="6" spellcheck="false" placeholder="r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3"></textarea>
+      <p id="import-error" class="error" role="alert"></p>
+      <div class="actions">
+        <button type="submit" class="primary">Import</button>
+        <button type="button" id="import-cancel">Cancel</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="confirm-fresh" aria-labelledby="fresh-title">
+    <form method="dialog">
+      <h2 id="fresh-title">Start again?</h2>
+      <p>The current position and moves will be lost.</p>
+      <div class="actions">
+        <button value="">Keep this board</button>
+        <button value="fresh" class="primary">New board</button>
+      </div>
+    </form>
+  </dialog>
+
+  <footer>
+    Analysis by <a href="https://stockfishchess.org">Stockfish</a>, using
+    <a href="https://github.com/nmrugg/stockfish.js/tree/v19.0.1">Stockfish.js 19.0.1</a>
+    (<a href="vendor/stockfish/Copying.txt">GPL-3.0 licence</a>).
+    Piece sets are by <a href="vendor/pieces/README.md">their own authors</a>.
+    Win chances use <a href="https://lichess.org/page/accuracy">Lichess's formula</a>.
+  </footer>
+
+  <script src="js/engine.js"></script>
+  <script src="js/notation.js"></script>
+  <script src="js/analysis.js"></script>
+  <script src="js/stockfish.js"></script>
+  <script src="js/board.js"></script>
+  <script src="js/eval-bar.js"></script>
+  <script src="js/board-ui.js"></script>
+</body>
+</html>

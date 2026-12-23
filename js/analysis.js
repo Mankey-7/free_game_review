@@ -500,9 +500,37 @@ const ChessAnalysis = (() => {
     return sans;
   }
 
+  // ---- Text for scores and lines ----
+
+  function scoreText(score) {
+    if (score.mate === 0) return score.winner === 'w' ? '1-0' : '0-1';
+    if (score.mate) return `M${score.mate}`;
+    const pawns = (Math.abs(score.cp) / 100).toFixed(1);
+    if (pawns === '0.0') return pawns;
+    return (score.cp > 0 ? '+' : '\u2212') + pawns;
+  }
+
+  function describeScore(score) {
+    if (score.mate === 0) return `${COLORS[score.winner]} has won`;
+    if (score.mate) return `${COLORS[score.winner]} can force checkmate in ${score.mate}`;
+    return `Evaluation ${scoreText(score)}`;
+  }
+
+  // Writes a line of play with move numbers, such as "12. Nf3 Nc6 13. d4".
+  function writeLine(position, uciMoves) {
+    const sans = lineToSan(position, uciMoves);
+    let { fullmove, turn } = position;
+    return sans.map((san, i) => {
+      const number = turn === 'w' ? `${fullmove}. ` : i === 0 ? `${fullmove}... ` : '';
+      if (turn === 'b') fullmove++;
+      turn = ChessEngine.opposite(turn);
+      return number + san;
+    }).join(' ');
+  }
+
   return {
     whiteScore, winPercent, rate, moveAccuracy, gameAccuracy,
     createTree, uciPosition, finalResult, keepMates, review, mistakes, lineToSan,
-    materialAfter, isSacrifice, isObvious, extraQuestions, explain,
+    scoreText, describeScore, writeLine, materialAfter, isSacrifice, isObvious, extraQuestions, explain,
   };
 })();

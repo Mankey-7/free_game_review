@@ -14,6 +14,8 @@
     inaccuracy: 'an inaccuracy', mistake: 'a mistake', blunder: 'a blunder',
   };
   const { COLORS, NAMES } = ChessBoard;
+  const { describeScore } = ChessAnalysis;
+  const writeLine = (position, line) => ChessAnalysis.writeLine(position, line.slice(0, LINE_LENGTH));
   const $ = (id) => document.getElementById(id);
 
   const START = { moves: [], positions: [ChessEngine.fromFEN(ChessEngine.START_FEN)] };
@@ -492,41 +494,10 @@
 
   const moveLabel = (node) => `${ChessNotation.moveNumber(node.parent.position)} ${node.san}`;
 
-  function scoreText(score) {
-    if (score.mate === 0) return score.winner === 'w' ? '1-0' : '0-1';
-    if (score.mate) return `M${score.mate}`;
-    const pawns = (Math.abs(score.cp) / 100).toFixed(1);
-    if (pawns === '0.0') return pawns;
-    return (score.cp > 0 ? '+' : '\u2212') + pawns;
-  }
-
-  function describeScore(score) {
-    if (score.mate === 0) return `${COLORS[score.winner]} has won`;
-    if (score.mate) return `${COLORS[score.winner]} can force checkmate in ${score.mate}`;
-    return `Evaluation ${scoreText(score)}`;
-  }
-
-  // Writes a line of play with move numbers, such as "12. Nf3 Nc6 13. d4".
-  function writeLine(position, uciMoves) {
-    const sans = ChessAnalysis.lineToSan(position, uciMoves.slice(0, LINE_LENGTH));
-    let { fullmove, turn } = position;
-    return sans.map((san, i) => {
-      const number = turn === 'w' ? `${fullmove}. ` : i === 0 ? `${fullmove}... ` : '';
-      if (turn === 'b') fullmove++;
-      turn = ChessEngine.opposite(turn);
-      return number + san;
-    }).join(' ');
-  }
-
   // The parts that change while Stockfish is thinking about the current position.
   function renderPosition() {
     const result = job ? null : current.result || progress;
-    const chance = result ? ChessAnalysis.winPercent(result.score) : 50;
-    $('eval-bar').classList.toggle('flipped', board.flipped);
-    $('eval-fill').style.height = `${chance}%`;
-    $('eval-text').textContent = result ? scoreText(result.score) : '';
-    $('eval-text').className = chance >= 50 ? 'on-white' : 'on-black';
-    $('eval-bar').setAttribute('aria-label', result ? describeScore(result.score) : 'Not evaluated yet');
+    ChessEvalBar.show(result, board.flipped);
     if (view !== 'review') {
       if (view === 'load') board.setArrow(null);
       return;

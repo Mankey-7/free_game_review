@@ -316,6 +316,44 @@
     equal(ChessEngine.toFEN(pos), '4k3/8/8/8/8/8/8/4K2R w K - 0 1');
   });
 
+  // ---- Pasted positions ----
+
+  const opened = (text) => {
+    const { moves, positions } = ChessNotation.readPosition(text);
+    return [moves.length, ChessEngine.toFEN(positions.at(-1))];
+  };
+  test('Import: a position, with or without the later parts', () => {
+    const fen = 'r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3';
+    equal(opened(`  ${fen}\n`), [0, fen]);
+    equal(opened('4k3/8/8/8/8/8/4P3/4K3'), [0, '4k3/8/8/8/8/8/4P3/4K3 w - - 0 1']);
+    equal(opened('4k3/8/8/8/8/8/4P3/4K3 b'), [0, '4k3/8/8/8/8/8/4P3/4K3 b - - 0 1']);
+  });
+  test('Import: a game opens at its last move', () => {
+    equal(opened('1. e4 e5'), [2, 'rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq e6 0 2']);
+    equal(opened('[FEN "4k3/8/8/8/8/8/4P3/4K3 w - - 0 1"]\n\n*'), [0, '4k3/8/8/8/8/8/4P3/4K3 w - - 0 1']);
+  });
+  test('Import: problems are explained', () => {
+    refuses(() => opened(' '), 'Paste a position');
+    refuses(() => opened('hello there'), "isn't a position");
+    refuses(() => opened('1. e4 e5 2. Ke4'), '2. Ke4');
+    refuses(() => opened('[White "A"]\n\n1. e4 *\n\n[White "B"]\n\n1. d4 *'), '2 games');
+    refuses(() => opened('4k3/9/8/8/8/8/8/4K3 w - - 0 1'), "isn't written correctly");
+    refuses(() => opened('4k3/7/8p/8/8/8/8/4K3 w - - 0 1'), "isn't written correctly");
+  });
+  test('Positions: each impossible one is refused for the right reason', () => {
+    for (const [fen, reason] of [
+      ['8/8/8/8/8/8/8/4K3 w', 'Black needs exactly one king'],
+      ['4k3/8/8/8/8/8/8/3KK3 w', 'White needs exactly one king'],
+      ['4k3/pppppppp/p7/8/8/8/8/4K3 w', 'more than 8 pawns'],
+      ['4k3/8/8/8/8/QQQQQ3/QQQQQ3/4K3 b', 'more pieces than'],
+      ['4k3/8/8/8/8/Q7/PPPPPPPP/QN2K3 w', 'more pieces than'],
+      ['4k2P/8/8/8/8/8/8/4K3 w', 'first or last row'],
+      ['4k3/8/8/8/8/8/4R3/4K3 w', "can't be White's move"],
+      ['4k3/4r3/8/8/8/8/8/4K3 b', "can't be Black's move"],
+    ]) refuses(() => opened(`${fen} - - 0 1`), reason);
+    equal(opened('4k3/8/8/8/8/QQQQ4/QQQQ4/Q3K3 w - - 0 1')[0], 0, 'nine queens are possible');
+  });
+
   // ---- Rating moves ----
 
   const near = (actual, expected, margin = 0.05) => {

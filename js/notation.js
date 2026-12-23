@@ -125,34 +125,58 @@ const ChessNotation = (() => {
     return games;
   }
 
-  // Reads a starting position, dropping castling and en passant rights that
-  // can't be real. Throws if the position is impossible.
-  function readStart(fen) {
-    const bad = () => new Error("This game's starting position isn't valid.");
-    const [placement, turn, castling = '-', ep = '-', halfmove, fullmove] = fen.trim().split(/\s+/);
-    if (!/^[wb]$/.test(turn) || !/^[pnbrqk1-8]+(\/[pnbrqk1-8]+){7}$/i.test(placement)) throw bad();
+  const STARTING_COUNT = { q: 1, r: 2, b: 2, n: 2 };
 
-    let pos;
-    try {
-      pos = ChessEngine.fromFEN([placement, turn, castling, '-', parseInt(halfmove, 10) || 0,
-        parseInt(fullmove, 10) || 1].join(' '));
-    } catch {
-      throw bad();
+  // Says why a position could never happen in a game, or returns null if it's fine.
+  // Stockfish can crash on impossible positions, so they must never reach it.
+  function findProblem(pos) {
+    for (const [color, name] of [['w', 'White'], ['b', 'Black']]) {
+      const count = { p: 0, n: 0, b: 0, r: 0, q: 0, k: 0 };
+      for (const piece of pos.board) if (piece && piece.color === color) count[piece.type]++;
+      if (count.k !== 1) return `${name} needs exactly one king.`;
+      if (count.p > 8) return `${name} has more than 8 pawns.`;
+      const promoted = Object.keys(STARTING_COUNT)
+        .reduce((sum, type) => sum + Math.max(0, count[type] - STARTING_COUNT[type]), 0);
+      if (promoted + count.p > 8) return `${name} has more pieces than a game allows.`;
     }
+    if (pos.board.some((p, sq) => p && p.type === 'p' && (sq < 8 || sq > 55))) {
+      return "Pawns can't be on the first or last row.";
+    }
+    if (ChessEngine.inCheck(pos, ChessEngine.opposite(pos.turn))) {
+      return pos.turn === 'w' ? "Black is in check, so it can't be White's move."
+        : "White is in check, so it can't be Black's move.";
+    }
+    return null;
+  }
+
+  // The castling rights that the kings and rooks are in place for, such as "KQk".
+  function possibleCastling(board) {
+    const corners = { K: [60, 63, 'w'], Q: [60, 56, 'w'], k: [4, 7, 'b'], q: [4, 0, 'b'] };
+    const holds = (sq, color, type) => board[sq] !== null && board[sq].color === color && board[sq].type === type;
+    return Object.keys(corners).filter((right) => {
+      const [king, rook, color] = corners[right];
+      return holds(king, color, 'k') && holds(rook, color, 'r');
+    }).join('');
+  }
+
+  // Reads a position in FEN, dropping castling and en passant rights that can't be
+  // real. Only the pieces are required. Throws if the position is impossible.
+  function readFEN(fen) {
+    const [placement, turn = 'w', castling = '-', ep = '-', halfmove, fullmove] = fen.trim().split(/\s+/);
+    const rows = placement.split('/');
+    const width = (text) => [...text].reduce((sum, ch) => sum + (Number(ch) || 1), 0);
+    if (!/^[wb]$/.test(turn) || rows.length !== 8 ||
+        !rows.every((text) => /^[pnbrqk1-8]+$/i.test(text) && width(text) === 8)) {
+      throw new Error("The position isn't written correctly.");
+    }
+    const pos = ChessEngine.fromFEN([placement, turn, '-', '-', parseInt(halfmove, 10) || 0,
+      parseInt(fullmove, 10) || 1].join(' '));
+    const problem = findProblem(pos);
+    if (problem) throw new Error(problem);
+
     const { board } = pos;
     const holds = (sq, color, type) => board[sq] !== null && board[sq].color === color && board[sq].type === type;
-    for (const color of ['w', 'b']) {
-      const pieces = board.filter((p) => p && p.color === color);
-      if (pieces.length > 16 || pieces.filter((p) => p.type === 'k').length !== 1) throw bad();
-    }
-    if (board.some((p, sq) => p && p.type === 'p' && (sq < 8 || sq > 55))) throw bad();
-    if (ChessEngine.inCheck(pos, ChessEngine.opposite(turn))) throw bad();
-
-    const corners = { K: [60, 63, 'w'], Q: [60, 56, 'w'], k: [4, 7, 'b'], q: [4, 0, 'b'] };
-    pos.castling = Object.keys(corners).filter((right) => {
-      const [king, rook, color] = corners[right];
-      return castling.includes(right) && holds(king, color, 'k') && holds(rook, color, 'r');
-    }).join('');
+    pos.castling = [...possibleCastling(board)].filter((right) => castling.includes(right)).join('');
 
     if (/^[a-h][36]$/.test(ep)) {
       const sq = ChessEngine.squareIndex(ep);
@@ -163,6 +187,28 @@ const ChessNotation = (() => {
       }
     }
     return pos;
+  }
+
+  function readStart(fen) {
+    try {
+      return readFEN(fen);
+    } catch (error) {
+      throw new Error(`This game's starting position isn't valid. ${error.message}`);
+    }
+  }
+
+  // Reads a pasted position (FEN) or game (PGN), returning { moves, positions }.
+  function readPosition(text) {
+    const clean = text.trim();
+    if (!clean) throw new Error('Paste a position or a game first.');
+    if (/^[^\s/[]+(\/[^\s/]+){7}(\s|$)/.test(clean)) return { moves: [], positions: [readFEN(clean)] };
+    const games = readPGN(clean);
+    const first = games[0];
+    const known = first && (first.headers.FEN || (first.sans.length > 0 &&
+      (Object.keys(first.headers).length > 0 || MOVE.test(first.sans[0].replace(/[+#!?]+$/, '')))));
+    if (!known) throw new Error("That isn't a position (FEN) or a game (PGN).");
+    if (games.length > 1) throw new Error(`That has ${games.length} games in it. Paste just one.`);
+    return playOut(first);
   }
 
   // Such as "12." for White or "12..." for Black.
@@ -189,5 +235,5 @@ const ChessNotation = (() => {
     return { moves, positions };
   }
 
-  return { toSan, toUci, fromUci, fromSan, readPGN, playOut, moveNumber };
+  return { toSan, toUci, fromUci, fromSan, readPGN, playOut, moveNumber, findProblem, possibleCastling, readPosition };
 })();

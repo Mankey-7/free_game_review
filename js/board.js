@@ -6,6 +6,7 @@ const ChessBoard = (() => {
   'use strict';
 
   const SLIDE_TIME = 160; // milliseconds for a piece to reach its square
+  const PIECE_SIZE = 0.096; // of the board's width, as in style.css
   const DRAG_DISTANCE = 5; // pixels the pointer must travel before a press becomes a drag
   const NAMES = { k: 'king', q: 'queen', r: 'rook', b: 'bishop', n: 'knight', p: 'pawn' };
   const COLORS = { w: 'White', b: 'Black' };
@@ -39,8 +40,12 @@ const ChessBoard = (() => {
    * last move, if any, is { name, symbol }, and is drawn on the square it landed on.
    * movesFrom(square) returns the moves that may be made from a square now.
    * onMove(move) is called with the chosen move.
+   *
+   * For setting up a position, isEditing() returns true. Then any piece can be
+   * dragged, onDrop(piece, from, to) is called with to as null if it left the board,
+   * and onSquare(square) is called for clicks.
    */
-  function create(boardEl, { getView, movesFrom, onMove }) {
+  function create(boardEl, { getView, movesFrom, onMove, isEditing = () => false, onDrop, onSquare }) {
     let flipped = false;
     let selected = null; // square number, or null
     let focusIndex = 60; // place on screen, 0-63, that the Tab key lands on
@@ -48,7 +53,7 @@ const ChessBoard = (() => {
     let drag = null;
     let ignoreClick = false;
     let pendingPromotion = null;
-    let arrow = null;
+    let arrows = [];
     let shown = null; // the board as last drawn, to tell what has moved
     let dropped = false; // a dragged piece is already where it should be
 
@@ -79,6 +84,8 @@ const ChessBoard = (() => {
     markLayer.setAttribute('aria-hidden', 'true');
     boardEl.append(arrowLayer, markLayer);
 
+    const canDrag = (sq) => (isEditing() ? getView().position.board[sq] !== null : movesFrom(sq).length > 0);
+
     function render() {
       const { position, lastMove, label = null } = getView();
       const targets = new Set(selected === null ? [] : movesFrom(selected).map((m) => m.to));
@@ -95,7 +102,7 @@ const ChessBoard = (() => {
           light: (sq + Math.floor(sq / 8)) % 2 === 0,
           dark: (sq + Math.floor(sq / 8)) % 2 === 1,
           occupied: piece !== null,
-          movable: movesFrom(sq).length > 0,
+          movable: canDrag(sq),
           selected: sq === selected,
           target: isTarget,
           last: lastMove !== null && (sq === lastMove.from || sq === lastMove.to),
@@ -182,8 +189,10 @@ const ChessBoard = (() => {
     }
 
     function renderArrow() {
-      arrowLayer.replaceChildren();
-      if (!arrow) return;
+      arrowLayer.replaceChildren(...arrows.map(drawArrow));
+    }
+
+    function drawArrow(arrow, rank) {
       const center = (sq) => ({ x: (orient(sq) % 8) + 0.5, y: Math.floor(orient(sq) / 8) + 0.5 });
       const from = center(arrow.from);
       const to = center(arrow.to);
@@ -191,7 +200,8 @@ const ChessBoard = (() => {
       const x = (to.x - from.x) / length;
       const y = (to.y - from.y) / length;
       const neck = { x: to.x - x * 0.38, y: to.y - y * 0.38 };
-      arrowLayer.append(
+      const group = svg('g', { class: `arrow-${rank + 1}` });
+      group.append(
         svg('line', { x1: from.x + x * 0.3, y1: from.y + y * 0.3, x2: neck.x, y2: neck.y }),
         svg('polygon', {
           points: [
@@ -201,6 +211,7 @@ const ChessBoard = (() => {
           ].map((point) => point.join(',')).join(' '),
         }),
       );
+      return group;
     }
 
     // ---- Making moves ----
@@ -268,7 +279,8 @@ const ChessBoard = (() => {
       if (index === -1) return;
       focusIndex = index;
       const sq = orient(index);
-      if (sq === selected) select(null);
+      if (isEditing()) onSquare(sq);
+      else if (sq === selected) select(null);
       else if (selected === null || !attemptMove(selected, sq)) select(sq);
     });
 
@@ -307,9 +319,13 @@ const ChessBoard = (() => {
     boardEl.addEventListener('pointerdown', (event) => {
       if (event.button !== 0 || drag) return;
       const sq = squareAt(event);
-      if (sq === null || movesFrom(sq).length === 0) return;
-      drag = { id: event.pointerId, from: sq, x: event.clientX, y: event.clientY, ghost: null };
+      if (sq !== null && canDrag(sq)) pickUp(event, getView().position.board[sq], sq);
     });
+
+    // from is null for a piece that comes from outside the board.
+    function pickUp(event, piece, from) {
+      drag = { id: event.pointerId, piece, from, x: event.clientX, y: event.clientY, ghost: null };
+    }
 
     window.addEventListener('pointermove', (event) => {
       if (!drag || event.pointerId !== drag.id) return;
@@ -325,17 +341,16 @@ const ChessBoard = (() => {
     });
 
     function startDrag() {
-      const origin = squareEls[orient(drag.from)];
-      drag.ghost = pieceElement(getView().position.board[drag.from]);
+      drag.ghost = pieceElement(drag.piece);
       drag.ghost.classList.add('ghost');
-      drag.ghost.style.fontSize = getComputedStyle(origin.querySelector('.piece')).fontSize;
+      drag.ghost.style.fontSize = `${boardEl.clientWidth * PIECE_SIZE}px`;
       document.body.append(drag.ghost);
       select(drag.from);
     }
 
     function endDrag(event, drop) {
       if (!drag || event.pointerId !== drag.id) return;
-      const { from, ghost } = drag;
+      const { from, ghost, piece } = drag;
       drag = null;
       if (!ghost) return; // A plain click; the click handler deals with it.
       ghost.remove();
@@ -345,7 +360,12 @@ const ChessBoard = (() => {
 
       const to = drop ? squareAt(event) : null;
       dropped = true;
-      if (to === null || !attemptMove(from, to)) select(null);
+      if (isEditing()) {
+        if (drop && (to !== null || from !== null)) onDrop(piece, from, to);
+        render();
+      } else if (to === null || !attemptMove(from, to)) {
+        select(null);
+      }
       dropped = false;
     }
     window.addEventListener('pointerup', (event) => endDrag(event, true));
@@ -369,8 +389,17 @@ const ChessBoard = (() => {
       },
       // Points from one square to another; null removes the arrow.
       setArrow(move) {
-        arrow = move;
+        arrows = move ? [move] : [];
         renderArrow();
+      },
+      // Several arrows, with the most important first.
+      setArrows(moves) {
+        arrows = moves;
+        renderArrow();
+      },
+      // Starts dragging a new piece onto the board, from a pointerdown elsewhere.
+      dragNew(event, piece) {
+        if (event.button === 0 && !drag) pickUp(event, piece, null);
       },
     };
   }

@@ -2,7 +2,8 @@
  * Stockfish: runs the engine in background workers and asks it about positions.
  *
  * Results look like { score, best, line }: the score from White's side (see
- * ChessAnalysis), the best move, and the best play that follows, as in e2e4.
+ * ChessAnalysis), the best move, the best play that follows, as in e2e4, and
+ * how deep it looked. If several lines were asked for, there is also lines: [{ score, line }], best first.
  */
 const Stockfish = (() => {
   'use strict';
@@ -20,6 +21,8 @@ const Stockfish = (() => {
       score: { [score[1]]: Number(score[2]) },
       bound: score[3] ? score[3].trim().replace('bound', '') : null, // 'lower', 'upper' or null
       line: moves[1].trim().split(' '),
+      rank: Number((/ multipv (\d+)/.exec(line) || [0, 1])[1]),
+      depth: Number((/ depth (\d+)/.exec(line) || [0, 0])[1]),
     };
   }
 
@@ -76,6 +79,17 @@ const Stockfish = (() => {
       if (data.startsWith('info ')) {
         const info = readInfo(data);
         if (!info) return;
+        if (running.count > 1) {
+          // Stockfish reports a full set of lines each time, in order.
+          running.partial[info.rank - 1] = info;
+          if (info.rank !== running.count) return;
+          running.lines = running.partial.filter(Boolean);
+          running.partial = [];
+          if (!running.cancelled && running.onProgress) {
+            running.onProgress(toResult(running, running.lines[0].line[0]));
+          }
+          return;
+        }
         running.last = info;
         if (!info.bound) running.exact = info;
         if (!info.bound && !running.cancelled && running.onProgress) {
@@ -89,12 +103,17 @@ const Stockfish = (() => {
       }
     }
 
-    function toResult({ turn, exact, last }, best) {
+    function toResult({ turn, exact, last, lines }, best) {
+      if (lines.length > 0) {
+        const all = lines.map(({ score, line }) => ({ score: ChessAnalysis.whiteScore(score, turn), line }));
+        return { score: all[0].score, best, line: all[0].line, lines: all, depth: lines[0].depth };
+      }
       const source = [exact, last].find((i) => i && i.line[0] === best);
       return {
         score: ChessAnalysis.whiteScore(last ? settleScore(exact, last) : { cp: 0 }, turn),
         best,
         line: source ? source.line : [best],
+        depth: last ? last.depth : 0,
       };
     }
 
@@ -106,11 +125,13 @@ const Stockfish = (() => {
 
     return {
       // position: from ChessAnalysis.uciPosition. turn: who moves next there.
-      // limit: such as "nodes 100000". Resolves to a result, or to null if a later
+      // limit: such as "nodes 100000". lines: how many good moves to report, which
+      // must not be more than there are legal moves. Resolves to a result, or to null if a later
       // search or cancel() replaced this one, so old answers can never be used.
-      search({ position, turn, limit, skill = 20, onProgress = null }) {
+      search({ position, turn, limit, skill = 20, lines = 1, onProgress = null }) {
         cancel();
-        const search = { turn, onProgress, cancelled: false, done: false, exact: null, last: null };
+        const search = { turn, onProgress, cancelled: false, done: false, exact: null, last: null,
+          count: lines, partial: [], lines: [] };
         latest = search;
         const answer = queue.then(() => Promise.race([failed, new Promise((resolve) => {
           if (search.cancelled) {
@@ -123,6 +144,7 @@ const Stockfish = (() => {
           // Starting afresh each time makes results repeatable.
           worker.postMessage('ucinewgame');
           worker.postMessage(`setoption name Skill Level value ${skill}`);
+          worker.postMessage(`setoption name MultiPV value ${lines}`);
           worker.postMessage(`position ${position}`);
           worker.postMessage(`go ${limit}`);
         })]));
