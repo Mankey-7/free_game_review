@@ -224,6 +224,14 @@ main {
 }
 .badge.mark-on-board.best { background: var(--best); color: #ffffff; }
 .badge.mark-on-board.forced { background: #5d6f79; color: #ffffff; }
+.burst { position: absolute; z-index: 3; width: 0; height: 0; pointer-events: none; }
+.burst.brilliant { color: #12b3aa; }
+.burst.brilliant .spark { color: #ffcf3f; }
+.burst.great { color: #3f7bff; }
+.burst span { position: absolute; }
+.burst .ring { width: 30cqw; height: 30cqw; border: 1.4cqw solid currentcolor; border-radius: 50%; }
+.burst .spark { width: 3.6cqw; height: 3.6cqw; filter: drop-shadow(0 0 0.3cqw rgb(0 0 0 / 45%)); background: currentcolor; clip-path: polygon(50% 0, 62% 38%, 100% 50%, 62% 62%, 50% 100%, 38% 62%, 0 50%, 38% 38%); }
+.burst .spark:nth-child(3n) { width: 4.8cqw; height: 4.8cqw; color: #ffffff; }
 .square.dragging .piece { opacity: 0.3; }
 
 .piece.ghost {
@@ -245,6 +253,9 @@ main {
 .arrows polygon { stroke: none; }
 .arrow-2 { opacity: 0.55; }
 .arrow-3 { opacity: 0.3; }
+.arrows .danger { fill: #c62f35; stroke: #c62f35; opacity: 0.85; }
+.arrows .danger.arrow-2 { opacity: 0.6; }
+.arrows .reward { opacity: 1; }
 
 /* ---- Side panel ---- */
 

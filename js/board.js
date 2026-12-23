@@ -7,6 +7,7 @@ const ChessBoard = (() => {
 
   const SLIDE_TIME = 160; // milliseconds for a piece to reach its square
   const PIECE_SIZE = 0.096; // of the board's width, as in style.css
+  const SPARKS = { brilliant: 16, great: 9 }; // for moves worth celebrating
   const DRAG_DISTANCE = 5; // pixels the pointer must travel before a press becomes a drag
   const NAMES = { k: 'king', q: 'queen', r: 'rook', b: 'bishop', n: 'knight', p: 'pawn' };
   const COLORS = { w: 'White', b: 'Black' };
@@ -178,6 +179,49 @@ const ChessBoard = (() => {
       el.style.left = `${Math.min(94.6, ((place % 8) + 1) * 12.5 - 3.2)}%`;
       el.style.top = `${Math.max(0.4, Math.floor(place / 8) * 12.5 - 1.8)}%`;
       markLayer.append(el);
+      if (SPARKS[label.name] && ChessTheme.animated()) celebrate(place, label.name);
+    }
+
+    // Rings and sparks from the square, once the piece has arrived.
+    function celebrate(place, name) {
+      const burst = document.createElement('div');
+      burst.className = `burst ${name}`;
+      burst.style.left = `${(place % 8) * 12.5 + 6.25}%`;
+      burst.style.top = `${Math.floor(place / 8) * 12.5 + 6.25}%`;
+      markLayer.append(burst);
+      const add = (className, frames, options) => {
+        const el = document.createElement('span');
+        el.className = className;
+        burst.append(el);
+        return el.animate(frames, { delay: SLIDE_TIME, fill: 'both', ...options });
+      };
+
+      const rings = name === 'brilliant' ? 2 : 1;
+      for (let i = 0; i < rings; i++) {
+        add('ring', [
+          { transform: 'translate(-50%, -50%) scale(0.3)', opacity: 1 },
+          { transform: 'translate(-50%, -50%) scale(1)', opacity: 0 },
+        ], { duration: 750, delay: SLIDE_TIME + i * 150, easing: 'ease-out' });
+      }
+      let last;
+      for (let i = 0; i < SPARKS[name]; i++) {
+        const angle = (i / SPARKS[name]) * 2 * Math.PI;
+        const reach = i % 2 === 0 ? 13 : 9; // in hundredths of the board's width
+        const x = Math.cos(angle) * reach;
+        const y = Math.sin(angle) * reach;
+        last = add('spark', [
+          { transform: 'translate(-50%, -50%) scale(0)', opacity: 1 },
+          { transform: `translate(-50%, -50%) translate(${x * 0.8}cqw, ${y * 0.8}cqw) scale(1)`, opacity: 1, offset: 0.7 },
+          { transform: `translate(-50%, -50%) translate(${x}cqw, ${y}cqw) scale(0)`, opacity: 1 },
+        ], { duration: 900, easing: 'cubic-bezier(0.2, 0.6, 0.5, 1)' });
+      }
+      last.onfinish = () => burst.remove();
+      const piece = squareEls[place].querySelector('.piece');
+      if (piece) {
+        // On top of the sliding animation, which moves the same piece.
+        piece.animate([{ scale: 1 }, { scale: 1.28 }, { scale: 0.94 }, { scale: 1 }],
+          { duration: 420, delay: SLIDE_TIME, easing: 'ease-out' });
+      }
     }
 
     function coordinate(kind, text) {
@@ -200,7 +244,7 @@ const ChessBoard = (() => {
       const x = (to.x - from.x) / length;
       const y = (to.y - from.y) / length;
       const neck = { x: to.x - x * 0.38, y: to.y - y * 0.38 };
-      const group = svg('g', { class: `arrow-${rank + 1}` });
+      const group = svg('g', { class: `arrow-${rank + 1} ${arrow.kind || ''}` });
       group.append(
         svg('line', { x1: from.x + x * 0.3, y1: from.y + y * 0.3, x2: neck.x, y2: neck.y }),
         svg('polygon', {
@@ -392,7 +436,8 @@ const ChessBoard = (() => {
         arrows = move ? [move] : [];
         renderArrow();
       },
-      // Several arrows, with the most important first.
+      // Several arrows, with the most important first. Each may have a kind: 'danger'
+      // or 'reward'.
       setArrows(moves) {
         arrows = moves;
         renderArrow();

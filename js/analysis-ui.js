@@ -505,7 +505,10 @@
 
     const best = result && result.best
       ? ChessNotation.fromUci(result.best, ChessEngine.legalMoves(current.position)) : null;
-    board.setArrow(best);
+    // For a brilliant or bad move, why it was one matters more than what comes next.
+    const why = job ? [] : ChessAnalysis.whyArrows(current);
+    if (why.length > 0) board.setArrows(why);
+    else board.setArrow(best);
     renderVerdict(result);
 
     $('side-line').hidden = current.inGame;

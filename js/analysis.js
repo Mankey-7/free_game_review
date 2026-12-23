@@ -6,14 +6,16 @@
  * { mate, winner } for a forced checkmate in that many moves (0 = already mated).
  *
  * Win chances and accuracy use Lichess's formulas: https://lichess.org/page/accuracy
- * The rating cut-offs are Chess.com's: https://support.chess.com/en/articles/8572705
+ * The rating cut-offs started as Chess.com's published 5, 10 and 20 points
+ * (https://support.chess.com/en/articles/8572705). Its own reviews call fewer moves
+ * blunders and more of them mistakes, so ours are adjusted to match one of those.
  */
 const ChessAnalysis = (() => {
   'use strict';
 
   const CP_LIMIT = 1000;
   // Points of win chance lost, worst first.
-  const CUTOFFS = [[20, 'blunder'], [10, 'mistake'], [5, 'inaccuracy']];
+  const CUTOFFS = [[25, 'blunder'], [7.5, 'mistake'], [5, 'inaccuracy']];
   const BAD = ['miss', 'inaccuracy', 'mistake', 'blunder'];
 
   // What it takes to earn a good label, in points of win chance unless noted.
@@ -22,6 +24,7 @@ const ChessAnalysis = (() => {
   const BRILLIANT_LEAD = 5; // over every other move, or the sacrifice was for nothing
   const HOLDING = 45; // a good move may not leave you worse off than this
   const SACRIFICE = 2; // in pawns
+  const BIG_SACRIFICE = 3; // in pawns; so bold that a safe move may be just as good
   const ALREADY_WON = 90;
   const QUEEN_WORSE = 10;
   const WINNING = 70;
@@ -279,9 +282,22 @@ const ChessAnalysis = (() => {
     if (after < HOLDING || !isSound(node)) return null;
     if (isUnderpromotion(node) && underpromotionReason(node)) return 'brilliant';
     if (otherwise === null) return null;
-    const paysOff = after >= 50 && after - otherwise >= BRILLIANT_LEAD && otherwise < ALREADY_WON;
-    if (paysOff && isSacrifice(node)) return 'brilliant';
+    const paysOff = after >= 50 && otherwise < ALREADY_WON;
+    const isClear = after - otherwise >= BRILLIANT_LEAD;
+    if (paysOff && isSacrifice(node) && (isClear || isBold(node))) return 'brilliant';
     return after - otherwise >= GREAT_LEAD && !isObvious(node) ? 'great' : null;
+  }
+
+  // Stockfish's first choice, giving up a piece or more that doesn't soon come back.
+  const mayBeBold = (node) => {
+    const { before, after } = material(node);
+    return isBest(node) && isSacrifice(node) && before - after >= BIG_SACRIFICE;
+  };
+  function isBold(node) {
+    const { accepted } = node.extra;
+    if (!accepted || !mayBeBold(node)) return false;
+    return accepted.score.winner === node.parent.position.turn ||
+      !winsBack(acceptance(node).node.position, accepted.line, material(node).before);
   }
 
   // The opponent's mistake offered a winning chance, and this move gave it back.
@@ -302,7 +318,7 @@ const ChessAnalysis = (() => {
     if (!isAnalysed(node)) return null;
     // Everything the answer depends on; the page asks far more often than it changes.
     const { parent, extra } = node;
-    const basis = [parent.result.score, parent.result.best, node.result.score, extra.alternative, extra.queen,
+    const basis = [parent.result.score, parent.result.best, node.result.score, extra.alternative, extra.queen, extra.accepted,
       parent.parent && parent.parent.result && parent.parent.result.score,
       parent.parent && parent.parent.result && parent.parent.result.best];
     const last = reviews.get(node);
@@ -344,7 +360,7 @@ const ChessAnalysis = (() => {
     const { position } = node;
     const best = node.result.best;
     const worth = (move) => materialAfter(position, move);
-    const [move] = ChessEngine.legalMoves(position).filter((m) => m.captured)
+    const [move] = ChessEngine.legalMoves(position).filter((m) => m.captured || m.promotion === 'q')
       .sort((a, b) => worth(b) - worth(a) ||
         (ChessNotation.toUci(b) === best) - (ChessNotation.toUci(a) === best) || biggestPrize(a, b));
     return { move, node: { parent: node, move, position: ChessEngine.applyMove(position, move) } };
@@ -367,7 +383,9 @@ const ChessAnalysis = (() => {
       const hopeful = others.length > 0 && (isSacrifice(node) || !isObvious(node));
       return hopeful ? [ask('alternative', node.parent, others)] : [];
     }
-    if (rating === 'brilliant' && !isUnderpromotion(node) && !node.extra.accepted) {
+    const { after, otherwise } = chances(node);
+    const undecided = rating === null && after >= 50 && otherwise < ALREADY_WON && mayBeBold(node);
+    if ((rating === 'brilliant' || undecided) && !isUnderpromotion(node) && !node.extra.accepted) {
       const taken = acceptance(node).node;
       if (!ChessEngine.status(taken.position).over) return [ask('accepted', taken)];
     }
@@ -432,12 +450,8 @@ const ChessAnalysis = (() => {
   // Whether the player to move regains this lead in pawns within a few moves of best play.
   function winsBack(position, line, lead) {
     const color = position.turn;
-    let end = position;
-    for (const uci of line.slice(0, COUNT_DEPTH)) {
-      const move = ChessNotation.fromUci(uci, ChessEngine.legalMoves(end));
-      if (!move) break;
-      end = ChessEngine.applyMove(end, move);
-    }
+    const played = playLine(position, line.slice(0, COUNT_DEPTH));
+    const end = played.length > 0 ? played[played.length - 1].after : position;
     return (end.turn === color ? settle(end) : -settle(end)) >= lead;
   }
 
@@ -478,6 +492,44 @@ const ChessAnalysis = (() => {
       }
     }
     return `A queen would be much weaker here${reply ? ` because of ${numbered(queened, reply)}` : ''}.`;
+  }
+
+  // Arrows that show why a move was brilliant or bad, as [{ from, to, kind }]. kind is
+  // 'danger' for the opponent's moves and 'reward' for the player's own. Empty if
+  // there is nothing to show.
+  function whyArrows(node) {
+    const { rating } = review(node) || {};
+    const arrow = ({ from, to }, kind) => ({ from, to, kind });
+    if (rating === 'mistake' || rating === 'blunder') {
+      // The reply that punishes it, and what that wins if it isn't clear at once.
+      const [first, , second] = playLine(node.position, node.result.line.slice(0, 3));
+      if (!first) return [];
+      const wins = second && (second.move.captured || ChessEngine.status(second.after).reason === 'checkmate');
+      return [first, wins ? second : null].filter(Boolean).map(({ move }) => arrow(move, 'danger'));
+    }
+    if (rating !== 'brilliant') return [];
+    if (isUnderpromotion(node) && underpromotionReason(node)) {
+      const { to } = node.move;
+      return attackedBy(node.position, to)
+        .filter((sq) => node.position.board[sq].type === 'k' || valueOf(node.position.board[sq]) >= VALUES.r)
+        .map((sq) => arrow({ from: to, to: sq }, 'reward'));
+    }
+    const { move, node: taken } = acceptance(node);
+    const [reply] = node.extra.accepted ? playLine(taken.position, node.extra.accepted.line.slice(0, 1)) : [];
+    return [arrow(move, 'danger'), ...(reply ? [arrow(reply.move, 'reward')] : [])];
+  }
+
+  // Plays out moves such as e2e4, as [{ move, after }], up to the first impossible one.
+  function playLine(position, uciMoves) {
+    const played = [];
+    let before = position;
+    for (const uci of uciMoves) {
+      const move = ChessNotation.fromUci(uci, ChessEngine.legalMoves(before));
+      if (!move) break;
+      before = ChessEngine.applyMove(before, move);
+      played.push({ move, after: before });
+    }
+    return played;
   }
 
   // The squares of enemy pieces that the piece on this square attacks.
@@ -534,6 +586,6 @@ const ChessAnalysis = (() => {
   return {
     whiteScore, winPercent, rate, moveAccuracy, gameAccuracy,
     createTree, uciPosition, finalResult, keepMates, review, mistakes, lineToSan,
-    scoreText, describeScore, writeLine, materialAfter, isSacrifice, isObvious, extraQuestions, explain,
+    scoreText, describeScore, writeLine, materialAfter, isSacrifice, isObvious, extraQuestions, explain, whyArrows,
   };
 })();

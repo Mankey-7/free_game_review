@@ -379,8 +379,8 @@
     equal(ChessAnalysis.whiteScore({ mate: 0 }, 'w'), mate('b', 0));
   });
   test('rating cut-offs, for both colours', () => {
-    const cases = [[4.9, null], [5.1, 'inaccuracy'], [9.9, 'inaccuracy'], [10.1, 'mistake'],
-      [19.9, 'mistake'], [20.1, 'blunder']];
+    const cases = [[4.9, null], [5.1, 'inaccuracy'], [7.4, 'inaccuracy'], [7.6, 'mistake'],
+      [24.9, 'mistake'], [25.1, 'blunder']];
     for (const [lost, rating] of cases) {
       equal(ChessAnalysis.rate({ cp: 0 }, { cp: cpFor(50 - lost) }, 'w'), rating, `White loses ${lost}`);
       equal(ChessAnalysis.rate({ cp: 0 }, { cp: cpFor(50 + lost) }, 'b'), rating, `Black loses ${lost}`);
@@ -621,7 +621,7 @@
       equal(label({ before: 64.9, after: 50 }), 'mistake', 'not a big enough chance');
       equal(label({ before: 75, after: 59.9 }), 'miss', 'gave it back');
       equal(label({ before: 75, after: 60.1 }), 'mistake', 'kept some of it');
-      equal(label({ before: 90, after: 70, earlier: 71 }), 'blunder', 'already winning before');
+      equal(label({ before: 90, after: 64, earlier: 71 }), 'blunder', 'already winning before');
       equal(label({ before: 75, after: 35.1 }), 'miss', 'a little worse than before');
       equal(label({ before: 75, after: 34.9 }), 'blunder', 'much worse than before');
       equal(label({ before: 75, after: 59.9, earlier: 10 }), 'miss', 'no longer winning');
@@ -676,6 +676,47 @@
     equal(after(FISCHER, 22, { after: 80, alternative: 74 }),
       "Gives up a knight, and Stockfish finds nothing clearly better.", 'other good moves');
     equal(after(QUEEN_RECAPTURE, 2, good), 'Gives up the queen for a knight, and every other move is much worse.');
+  });
+  test('big sacrifices can be brilliant when a safe move is as good', () => {
+    // Fischer's 17...Be6 leaves the queen to be taken.
+    const label = (options, accepted) => {
+      const node = judged(FISCHER, { ply: 34, after: 60, alternative: 60, ...options });
+      if (accepted) node.extra.accepted = accepted;
+      return ChessAnalysis.review(node).rating;
+    };
+    const holds = { score: { cp: -100 }, best: 'a7a6', line: ['a7a6'] };
+    equal(label({}, holds), 'brilliant');
+    equal(label({ alternative: 62 }, holds), 'brilliant', 'a quick look can overrate the other move');
+    equal(label({}), null, 'taking it not checked yet');
+    equal(label({ before: 61, best: false }, holds), null, 'not the first choice');
+    equal(label({ after: 49.9 }, holds), null, 'worse afterwards');
+    equal(label({ after: 95, alternative: 95 }, holds), null, 'already winning');
+    equal(label({}, { score: mate('b', 4), best: null, line: [] }), 'brilliant', 'forces checkmate');
+    // 11...Na4 gives up only a knight, which comes straight back.
+    const knight = judged(FISCHER, { ply: 22, after: 60, alternative: 60 });
+    knight.extra.accepted = { score: { cp: -100 }, best: 'f6e4', line: ['f6e4', 'h2h3', 'e4c5'] };
+    equal(ChessAnalysis.review(knight).rating, null, 'only lent');
+    const [next] = ChessAnalysis.extraQuestions(judged(FISCHER, { ply: 34, after: 60, alternative: 60 }));
+    equal(next.key, 'accepted', 'asks what happens if it is taken');
+  });
+  test('arrows show why', () => {
+    const name = ({ from, to, kind }) => ChessEngine.squareName(from) + ChessEngine.squareName(to) + ' ' + kind;
+    const why = (pgn, options, line, accepted) => {
+      const node = judged(pgn, options);
+      if (line) node.result.line = line;
+      if (accepted) node.extra.accepted = accepted;
+      return ChessAnalysis.whyArrows(node).map(name);
+    };
+    const good = { ply: 31, after: 80, alternative: 50 };
+    equal(why(MORPHY, good, null, { score: mate('w', 1), best: 'd1d8', line: ['d1d8'] }),
+      ['d7b8 danger', 'd1d8 reward'], 'the sacrifice is taken and answered');
+    equal(why(MORPHY, good), ['d7b8 danger'], 'answer not known yet');
+    equal(why(PROMOTIONS.fork, { after: 80, queen: 50 }).sort(), ['e8c7 reward', 'e8g7 reward'], 'a fork');
+    const poor = { before: 60, after: 30, best: false };
+    equal(why('1. e4 e5 2. Nf3 Nc6 3. Ng5', poor, ['d8g5', 'a2a3', 'g5d2']), ['d8g5 danger', 'g5d2 danger']);
+    equal(why('1. e4 e5 2. Nf3 Nc6 3. Ng5', poor, ['d8g5', 'a2a3', 'a7a6']), ['d8g5 danger'], 'a quiet follow-up');
+    equal(why('1. e4 e5', { before: 60, after: 53, best: false }, ['g1f3']), [], 'an inaccuracy');
+    equal(why('1. e4', { after: 60, alternative: 10 }), [], 'a great move');
   });
   test('explanations: underpromotions', () => {
     const why = (pgn, options) => ChessAnalysis.explain(judged(pgn, options));
