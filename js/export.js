@@ -5,16 +5,13 @@
 const ChessExport = (() => {
   'use strict';
 
-  const LABELS = ['brilliant', 'great', 'best', 'good', 'inaccuracy', 'miss', 'mistake', 'blunder'];
+  const LABELS = ['brilliant', 'great', 'best', 'good', 'forced', 'inaccuracy', 'miss', 'mistake', 'blunder'];
   // PGN's own codes for !!, !, ?!, ? and ??.
   const CODES = { brilliant: '$3', great: '$1', inaccuracy: '$6', miss: '$2', mistake: '$2', blunder: '$4' };
   const WIDTH = 80;
   const LINE_LENGTH = 6; // moves showing how a bad move is punished
 
-  function labelOf(node) {
-    const { rating, isBest } = ChessAnalysis.review(node);
-    return rating || (isBest ? 'best' : 'good');
-  }
+  const labelOf = (node) => ChessAnalysis.review(node).label || 'good';
 
   function evalOf({ cp, mate, winner }) {
     if (mate === 0) return '';

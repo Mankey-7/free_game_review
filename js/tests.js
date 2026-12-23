@@ -553,6 +553,15 @@
       equal(label({ after: 60 }), null, 'other moves not checked yet');
     }
   });
+  test('forced moves: only when nothing else is legal', () => {
+    const label = (pgn, options) => ChessAnalysis.review(judged(pgn, options)).label;
+    const onlyMove = withFEN('k7/8/1R6/8/8/8/8/7K b - - 0 1', 'Ka7');
+    equal(label(onlyMove, { after: 5 }), 'forced');
+    equal(ChessAnalysis.review(judged(onlyMove, { after: 5 })).isBad, false);
+    equal(label('1. e4 d5 2. Bb5+ c6', { after: 60 }), 'best', 'one of several answers to a check');
+    equal(label('1. e4', { after: 60 }), 'best');
+    equal(label('1. e4', { before: 60, after: 57, best: false }), null, 'a good move');
+  });
   test('obvious moves are never great', () => {
     const only = { after: 60, alternative: 5 };
     for (const pgn of ['1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Bxc6 dxc6', '1. e4 d5 2. exd5', '1. e4 d5 2. Bb5+ c6',
@@ -704,7 +713,7 @@
     equal(game.sans, ['f3', 'e5', 'g4', 'Qh4#'], 'moves can be read back');
     equal([game.headers.White, game.headers.Black, game.result], [headers.White, 'Bob', '0-1']);
     equal(game.headers.WhiteReview.split(', ').slice(1),
-      ['brilliant 0', 'great 0', 'best 0', 'good 0', 'inaccuracy 1', 'miss 0', 'mistake 0', 'blunder 1']);
+      ['brilliant 0', 'great 0', 'best 0', 'good 0', 'forced 0', 'inaccuracy 1', 'miss 0', 'mistake 0', 'blunder 1']);
     const has = (part) => equal(text.replace(/\n/g, ' ').includes(part), true, part);
     has('1. f3 $6 {[%eval -0.60] inaccuracy, 51.8 to 44.5. Better: e4. Then: e5}');
     has('1... e5 {[%eval -0.70] best, 55.5 to 56.4}');

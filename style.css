@@ -223,6 +223,7 @@ main {
   pointer-events: none;
 }
 .badge.mark-on-board.best { background: var(--best); color: #ffffff; }
+.badge.mark-on-board.forced { background: #5d6f79; color: #ffffff; }
 .square.dragging .piece { opacity: 0.3; }
 
 .piece.ghost {
@@ -462,8 +463,8 @@ main.analysis {
 .badge.brilliant { background: var(--brilliant); color: var(--on-good); }
 .badge.great { background: var(--great); color: var(--on-good); }
 .badge.miss { background: var(--miss); color: var(--on-good); }
-.badge.best { min-width: 0; padding: 0; color: var(--muted); font-weight: 400; }
-.move[aria-current] .badge.best { color: inherit; }
+.badge:is(.best, .forced) { min-width: 0; padding: 0; color: var(--muted); font-weight: 400; }
+.move[aria-current] .badge:is(.best, .forced) { color: inherit; }
 .badge.inaccuracy { background: var(--inaccuracy); color: #0b0b0b; }
 .badge.mistake { background: var(--mistake); color: #0b0b0b; }
 .badge.blunder { background: var(--blunder); color: #ffffff; }

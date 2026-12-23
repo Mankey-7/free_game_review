@@ -317,8 +317,11 @@ const ChessAnalysis = (() => {
     let rating = badRating(node);
     if (!rating) rating = goodRating(node);
     else if (rating !== 'inaccuracy' && isMiss(node)) rating = 'miss';
+    // The only legal move deserves neither praise nor blame.
+    const quiet = otherMoves(node).length === 0 ? 'forced' : isBest(node) ? 'best' : null;
     return {
       rating,
+      label: rating || quiet,
       isBad: BAD.includes(rating),
       isBest: isBest(node),
       bestSan: best ? lineToSan(node.parent.position, [best])[0] : null,

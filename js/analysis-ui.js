@@ -486,10 +486,10 @@
     return label && { name: label, symbol: symbolOf(label) };
   }
 
-  const symbolOf = (label) => (label === 'best' ? '\u2605' : SYMBOLS[label]);
+  const symbolOf = (label) => ({ best: '\u2605', forced: '\u2192' }[label] || SYMBOLS[label]);
   function labelOf(node) {
     const review = ChessAnalysis.review(node);
-    return review && (review.rating || (review.isBest ? 'best' : null));
+    return review && review.label;
   }
 
   const moveLabel = (node) => `${ChessNotation.moveNumber(node.parent.position)} ${node.san}`;
@@ -533,6 +533,8 @@
     } else if (review.rating) {
       parts.push(badge(review.rating), `${moveLabel(current)} is ${PHRASES[review.rating]}.`,
         review.isBad ? `${review.bestSan} was best.` : '');
+    } else if (review.label === 'forced') {
+      parts.push(badge('forced'), `${moveLabel(current)} was forced. It was the only legal move.`);
     } else if (review.isBest) {
       parts.push(badge('best'), `${moveLabel(current)} is the best move.`);
     } else {
