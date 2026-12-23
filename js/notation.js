@@ -221,7 +221,7 @@ const ChessNotation = (() => {
   function playOut({ headers, sans }) {
     const variant = (headers.Variant || 'Standard').toLowerCase();
     if (!['standard', 'chess', 'from position'].includes(variant)) {
-      throw new Error(`This is a ${headers.Variant} game. Only standard chess can be analysed.`);
+      throw new Error(`This is a ${headers.Variant} game. Only standard chess can be analyzed.`);
     }
     const positions = [headers.FEN ? readStart(headers.FEN) : ChessEngine.fromFEN(ChessEngine.START_FEN)];
     const moves = [];

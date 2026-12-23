@@ -122,7 +122,7 @@
   function renderPanel() {
     $('status').textContent = statusText();
     $('undo').disabled = game.moves.length === 0;
-    $('analyse').disabled = game.moves.length === 0;
+    $('analyze').disabled = game.moves.length === 0;
     $('opponent').textContent = vsComputer ? 'Play with two players' : 'Play against computer';
     $('level-row').hidden = !vsComputer;
 
@@ -191,14 +191,14 @@
   });
 
   // Hands the game to the analysis page as PGN.
-  $('analyse').addEventListener('click', () => {
+  $('analyze').addEventListener('click', () => {
     const { over, winner } = game.status;
     const result = !over ? '*' : winner === 'w' ? '1-0' : winner === 'b' ? '0-1' : '1/2-1/2';
     const black = vsComputer ? `Stockfish (${level.name})` : 'Black';
     const moves = game.sans.map((san, i) => (i % 2 === 0 ? `${i / 2 + 1}. ` : '') + san).join(' ');
     const pgn = `[White "White"]\n[Black "${black}"]\n[Result "${result}"]\n\n${moves} ${result}`;
     try {
-      sessionStorage.setItem('chess-analyse', pgn);
+      sessionStorage.setItem('chess-analyze', pgn);
       location.href = 'index.html';
     } catch {
       $('engine-error').textContent = "Your browser is blocking storage, so the game can't be passed on.";

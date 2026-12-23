@@ -149,22 +149,23 @@
 
   function openGame(game, color = 'w') {
     const played = ChessNotation.playOut(game);
-    if (played.moves.length === 0) throw new Error('This game has no moves to analyse.');
+    if (played.moves.length === 0) throw new Error('This game has no moves to analyze.');
     const { White = 'White', Black = 'Black', Date: date, Event: event } = game.headers;
 
-    tree = ChessAnalysis.createTree(played);
+    tree = ChessAnalysis.createTree(played, ChessOpenings);
     current = tree.main[0];
     progress = null;
     playerColor = color;
     players = readPlayers(game);
     openedGame = game;
     $('players').textContent = `${White} vs ${Black}`;
+    $('opening').textContent = ChessAnalysis.openingOf(tree.main[tree.main.length - 1]);
     $('details').textContent = [game.result === '*' ? null : game.result, date, event]
       .filter((part) => part && !part.startsWith('?')).join(', ');
     showMessage('');
     setView('review');
     setFlipped(color === 'b');
-    analyseGame();
+    analyzeGame();
     goTo(tree.main[0]);
   }
 
@@ -226,7 +227,7 @@
     }
     const username = link.username || $('username').value.trim();
     if (!username) {
-      showMessage('Enter the username of either player, then press Analyse again.', true);
+      showMessage('Enter the username of either player, then press Analyze again.', true);
       $('username').focus();
       return;
     }
@@ -312,7 +313,7 @@
     }, WALK_STEP);
   }
 
-  async function analyseGame() {
+  async function analyzeGame() {
     stopAnalysis();
     $('analysis-error').hidden = true;
     const { main } = tree;
@@ -389,7 +390,7 @@
   }
 
   // Looks at the current position, and the one before it so the move can be rated.
-  async function analyseCurrent() {
+  async function analyzeCurrent() {
     if (job) return; // it will get to every position
     const node = current;
     for (const target of [node, node.parent]) {
@@ -426,7 +427,7 @@
     current = node;
     progress = null;
     if (engine) engine.cancel();
-    if (view === 'review') analyseCurrent();
+    if (view === 'review') analyzeCurrent();
     board.reset();
     render();
   }
@@ -471,7 +472,7 @@
 
   function render() {
     renderPosition();
-    $('review-view').classList.toggle('analysing', job !== null);
+    $('review-view').classList.toggle('analyzing', job !== null);
     setView(view);
     if (view !== 'review') return;
     renderProgress();
@@ -503,7 +504,10 @@
     return label && { name: label, symbol: symbolOf(label) };
   }
 
-  const symbolOf = (label) => ({ best: '\u2605', forced: '\u2192' }[label] || SYMBOLS[label]);
+  const QUIET_SYMBOLS = {
+    best: '\u2605', excellent: '\uD83D\uDC4D', good: '\u2713', forced: '\u2192', book: '\uD83D\uDCD6',
+  };
+  const symbolOf = (label) => QUIET_SYMBOLS[label] || SYMBOLS[label];
   function labelOf(node) {
     const review = ChessAnalysis.review(node);
     return review && review.label;
@@ -553,12 +557,14 @@
     } else if (review.rating) {
       parts.push(badge(review.rating), `${moveLabel(current)} is ${PHRASES[review.rating]}.`,
         review.isBad ? `${review.bestSan} was best.` : '');
+    } else if (review.label === 'book') {
+      parts.push(badge('book'), `${moveLabel(current)} is a book move.`);
     } else if (review.label === 'forced') {
       parts.push(badge('forced'), `${moveLabel(current)} was forced. It was the only legal move.`);
     } else if (review.isBest) {
       parts.push(badge('best'), `${moveLabel(current)} is the best move.`);
     } else {
-      parts.push(`${moveLabel(current)} is a good move.`);
+      parts.push(badge(review.label), `${moveLabel(current)} is ${review.label === 'good' ? 'a good' : 'an excellent'} move.`);
     }
     const verdict = parts.filter(Boolean).flatMap((part, i) => (i === 0 ? [part] : [' ', part]));
     if (result && result.score.mate !== undefined) verdict.push(` ${describeScore(result.score)}.`);
@@ -603,7 +609,7 @@
     // The later questions are quicker, so they get the last fifth of the bar.
     $('progress').value = extra ? extra.from + 0.1 * (done / total) : 0.8 * (done / total);
     $('progress-text').textContent = extra
-      ? extra.text : `Analysing the game: ${done} of ${total} positions`;
+      ? extra.text : `Analyzing the game: ${done} of ${total} positions`;
   }
 
   let moveButtons = new Map();
@@ -881,8 +887,8 @@
   board.render();
   // A game handed over from the play page.
   try {
-    const handed = sessionStorage.getItem('chess-analyse');
-    sessionStorage.removeItem('chess-analyse');
+    const handed = sessionStorage.getItem('chess-analyze');
+    sessionStorage.removeItem('chess-analyze');
     if (handed) openPGN(handed);
   } catch {
     // Storage is blocked, so nothing could have been handed over.

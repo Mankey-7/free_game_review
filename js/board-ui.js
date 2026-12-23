@@ -471,7 +471,7 @@
     const text = $('import-text').value;
     try {
       if (/chess\.com\/|lichess\.org\//i.test(text) && !text.includes('[')) {
-        throw new Error('Links can\u2019t be opened here. Paste the position or game itself, or open a Chess.com game link on the Analyse page.');
+        throw new Error('Links can\u2019t be opened here. Paste the position or game itself, or open a Chess.com game link on the Analyze page.');
       }
       const opened = ChessNotation.readPosition(text);
       $('import-dialog').close();

@@ -222,7 +222,8 @@ main {
   box-shadow: 0 0.2cqw 0.6cqw rgb(0 0 0 / 40%);
   pointer-events: none;
 }
-.badge.mark-on-board.best { background: var(--best); color: #ffffff; }
+.badge.mark-on-board:is(.best, .excellent, .good) { background: var(--best); color: #ffffff; }
+.badge.mark-on-board.book { background: #b08d62; }
 .badge.mark-on-board.forced { background: #5d6f79; color: #ffffff; }
 .burst { position: absolute; z-index: 3; width: 0; height: 0; pointer-events: none; }
 .burst.brilliant { color: #12b3aa; }
@@ -397,7 +398,7 @@ main.analysis {
 @keyframes rise { from { opacity: 0; transform: translateY(8px); } }
 
 .analysis .panel { height: calc(var(--board-size) + 7rem); gap: 0.75rem; }
-.analysing :is(#graph, #comment, #summary, .actions) { display: none; }
+.analyzing :is(#graph, #comment, #summary, .actions) { display: none; }
 #progress-text { margin-bottom: 0.25rem; }
 .panel form { margin: 0 0 0.75rem; }
 .panel textarea { display: block; width: 100%; margin: 0.25rem 0 0.5rem; resize: vertical; font-size: 0.875rem; }
@@ -414,7 +415,7 @@ main.analysis {
 .game:hover, .move:hover { background: color-mix(in srgb, var(--accent) 14%, transparent); }
 
 #players { font-size: 1.25rem; overflow-wrap: anywhere; }
-#details { font-size: 0.875rem; }
+#details, #opening { font-size: 0.875rem; }
 
 #graph { margin: 0; }
 #graph figcaption { font-size: 0.8125rem; color: var(--muted); }
@@ -474,8 +475,8 @@ main.analysis {
 .badge.brilliant { background: var(--brilliant); color: var(--on-good); }
 .badge.great { background: var(--great); color: var(--on-good); }
 .badge.miss { background: var(--miss); color: var(--on-good); }
-.badge:is(.best, .forced) { min-width: 0; padding: 0; color: var(--muted); font-weight: 400; }
-.move[aria-current] .badge:is(.best, .forced) { color: inherit; }
+.badge:is(.best, .excellent, .good, .forced, .book) { min-width: 0; padding: 0; color: var(--muted); font-weight: 400; }
+.move[aria-current] .badge:is(.best, .good, .forced) { color: inherit; }
 .badge.inaccuracy { background: var(--inaccuracy); color: #0b0b0b; }
 .badge.mistake { background: var(--mistake); color: #0b0b0b; }
 .badge.blunder { background: var(--blunder); color: #ffffff; }

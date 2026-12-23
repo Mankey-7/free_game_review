@@ -101,7 +101,7 @@ const ChessCom = (() => {
         .filter(({ link }) => link && link.type === type);
       const found = games.find(({ link }) => link.id === id);
       if (found) {
-        if (found.game.rules !== 'chess' || !found.game.pgn) throw new Error('Only standard chess games can be analysed.');
+        if (found.game.rules !== 'chess' || !found.game.pgn) throw new Error('Only standard chess games can be analyzed.');
         return describe(found.game, username);
       }
       // Live games are numbered in order, so there is no need to look further back.

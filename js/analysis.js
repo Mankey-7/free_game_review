@@ -108,8 +108,9 @@ const ChessAnalysis = (() => {
 
   // ---- The tree of moves ----
 
-  function makeNode(parent, move, position, inGame) {
-    const node = { parent, move, position, inGame, san: null, children: [], result: null, extra: {} };
+  function makeNode(parent, move, position, inGame, openings) {
+    const isBook = openings !== null && openings.has(position);
+    const node = { parent, move, position, inGame, isBook, opening: isBook ? openings.nameOf(position) : '', san: null, children: [], result: null, extra: {} };
     if (parent) {
       const legal = ChessEngine.legalMoves(parent.position);
       node.san = ChessNotation.toSan(move, legal, ChessEngine.status(position));
@@ -119,16 +120,17 @@ const ChessAnalysis = (() => {
   }
 
   // Takes the output of ChessNotation.playOut. main holds the game's own positions
-  // in order; moves tried by the user branch off from them.
-  function createTree({ moves, positions }) {
-    const main = [makeNode(null, null, positions[0], true)];
-    moves.forEach((move, i) => main.push(makeNode(main[i], move, positions[i + 1], true)));
+  // in order; moves tried by the user branch off from them. openings is ChessOpenings,
+  // or null to do without book moves.
+  function createTree({ moves, positions }, openings = null) {
+    const main = [makeNode(null, null, positions[0], true, openings)];
+    moves.forEach((move, i) => main.push(makeNode(main[i], move, positions[i + 1], true, openings)));
     return {
       main,
       add(parent, move) {
         const uci = ChessNotation.toUci(move);
         return parent.children.find((child) => ChessNotation.toUci(child.move) === uci) ||
-          makeNode(parent, move, ChessEngine.applyMove(parent.position, move), false);
+          makeNode(parent, move, ChessEngine.applyMove(parent.position, move), false, openings);
       },
     };
   }
@@ -255,7 +257,7 @@ const ChessAnalysis = (() => {
   // ---- Labels ----
 
   const isBest = (node) => ChessNotation.toUci(node.move) === node.parent.result.best;
-  const isAnalysed = (node) => Boolean(node.parent && node.parent.result && node.result);
+  const isAnalyzed = (node) => Boolean(node.parent && node.parent.result && node.result);
 
   // The win chances around a move, for the player who made it.
   function chances(node) {
@@ -303,7 +305,7 @@ const ChessAnalysis = (() => {
 
   // The opponent's mistake offered a winning chance, and this move gave it back.
   function isMiss(node) {
-    if (!isAnalysed(node.parent)) return false;
+    if (!isAnalyzed(node.parent)) return false;
     const { before, after } = chances(node);
     const earlier = 100 - chances(node.parent).before;
     return ['mistake', 'blunder'].includes(badRating(node.parent)) &&
@@ -316,7 +318,7 @@ const ChessAnalysis = (() => {
   // What Stockfish thought of the move leading to this node, or null if not known yet.
   // Good labels only appear once the extra questions below have been answered.
   function review(node) {
-    if (!isAnalysed(node)) return null;
+    if (!isAnalyzed(node)) return null;
     // Everything the answer depends on; the page asks far more often than it changes.
     const { parent, extra } = node;
     const basis = [parent.result.score, parent.result.best, node.result.score, extra.alternative, extra.queen, extra.accepted,
@@ -334,11 +336,15 @@ const ChessAnalysis = (() => {
     let rating = badRating(node);
     if (!rating) rating = goodRating(node);
     else if (rating !== 'inaccuracy' && isMiss(node)) rating = 'miss';
+    // Playing a known opening isn't finding a move, but some openings are plain bad.
+    const inBook = node.isBook && !['miss', 'mistake', 'blunder'].includes(rating);
+    if (inBook) rating = null;
     // The only legal move deserves neither praise nor blame.
-    const quiet = otherMoves(node).length === 0 ? 'forced' : isBest(node) ? 'best' : null;
+    const quiet = otherMoves(node).length === 0 ? 'forced' : isBest(node) ? 'best'
+      : isSound(node) ? 'excellent' : 'good';
     return {
       rating,
-      label: rating || quiet,
+      label: inBook ? 'book' : rating || quiet,
       isBad: BAD.includes(rating),
       isBest: isBest(node),
       bestSan: best ? lineToSan(node.parent.position, [best])[0] : null,
@@ -350,7 +356,7 @@ const ChessAnalysis = (() => {
   function closeCalls(nodes) {
     const [[blunder]] = CUTOFFS;
     const close = nodes.filter((node) => {
-      if (!isAnalysed(node) || isBest(node)) return false;
+      if (!isAnalyzed(node) || isBest(node)) return false;
       const { before, after } = chances(node);
       return Math.abs(before - after - blunder) <= CLOSE_CALL;
     });
@@ -382,7 +388,7 @@ const ChessAnalysis = (() => {
   // What Stockfish must still be asked before a move can be labelled and explained.
   // Answers belong in node.extra[key]. They can lead to more, so ask until it's empty.
   function extraQuestions(node) {
-    if (!isAnalysed(node) || !isSound(node) || chances(node).after < HOLDING) return [];
+    if (!isAnalyzed(node) || node.isBook || !isSound(node) || chances(node).after < HOLDING) return [];
     const ask = (key, from, moves) => ({
       key, position: uciPosition(from), turn: from.position.turn,
       limit: `nodes ${EXTRA_NODES}${moves ? ` searchmoves ${moves.map(ChessNotation.toUci).join(' ')}` : ''}`,
@@ -414,11 +420,19 @@ const ChessAnalysis = (() => {
   const numbered = (position, san) => `${ChessNotation.moveNumber(position)} ${san}`;
 
   function explain(node) {
-    const { rating } = review(node) || {};
+    const { rating, label } = review(node) || {};
+    if (label === 'book') return openingOf(node);
     if (rating === 'great') return explainGreat(node);
     if (rating !== 'brilliant') return '';
     return isUnderpromotion(node) && underpromotionReason(node)
       ? explainUnderpromotion(node) : explainSacrifice(node);
+  }
+
+  // The name of the opening that led to this node, or '' if there wasn't one.
+  function openingOf(node) {
+    let named = node;
+    while (named && !named.opening) named = named.parent;
+    return named ? named.opening : '';
   }
 
   function explainGreat(node) {
@@ -599,6 +613,6 @@ const ChessAnalysis = (() => {
   return {
     whiteScore, winPercent, rate, moveAccuracy, gameAccuracy,
     createTree, uciPosition, finalResult, keepMates, review, closeCalls, mistakes, lineToSan,
-    scoreText, describeScore, writeLine, materialAfter, isSacrifice, isObvious, extraQuestions, explain, whyArrows,
+    scoreText, describeScore, writeLine, materialAfter, isSacrifice, isObvious, extraQuestions, explain, openingOf, whyArrows,
   };
 })();

@@ -5,13 +5,13 @@
 const ChessExport = (() => {
   'use strict';
 
-  const LABELS = ['brilliant', 'great', 'best', 'good', 'forced', 'inaccuracy', 'miss', 'mistake', 'blunder'];
+  const LABELS = ['brilliant', 'great', 'best', 'excellent', 'good', 'forced', 'book', 'inaccuracy', 'miss', 'mistake', 'blunder'];
   // PGN's own codes for !!, !, ?!, ? and ??.
   const CODES = { brilliant: '$3', great: '$1', inaccuracy: '$6', miss: '$2', mistake: '$2', blunder: '$4' };
   const WIDTH = 80;
   const LINE_LENGTH = 6; // moves showing how a bad move is punished
 
-  const labelOf = (node) => ChessAnalysis.review(node).label || 'good';
+  const labelOf = (node) => ChessAnalysis.review(node).label;
 
   function evalOf({ cp, mate, winner }) {
     if (mate === 0) return '';
@@ -42,7 +42,7 @@ const ChessExport = (() => {
       ...LABELS.map((label) => `${label} ${labels.filter((l) => l === label).length}`)].join(', ');
   }
 
-  // Needs a fully analysed game. The numbers in each comment are the win chance of the
+  // Needs a fully analyzed game. The numbers in each comment are the win chance of the
   // player who moved, before and after the move.
   function toPGN({ main }, headers, result) {
     const accuracy = ChessAnalysis.gameAccuracy(main.map((node) => node.result.score), main[0].position.turn);

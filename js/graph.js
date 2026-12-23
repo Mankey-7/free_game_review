@@ -23,7 +23,7 @@ const ChessGraph = (() => {
 
   /*
    * show(points, current) draws the graph. Each point is { chance, rating, label },
-   * where chance is null until that position has been analysed.
+   * where chance is null until that position has been analyzed.
    * onPick(index) is called when someone clicks a move.
    */
   function create(container, onPick) {
@@ -41,7 +41,7 @@ const ChessGraph = (() => {
     const x = (i) => PAD + (points.length < 2 ? 0 : (i / (points.length - 1)) * (width() - 2 * PAD));
     const y = (chance) => PAD + (1 - chance / 100) * (HEIGHT - 2 * PAD);
 
-    // Runs of neighbouring moves that have been analysed.
+    // Runs of neighbouring moves that have been analyzed.
     function runs() {
       const found = [];
       points.forEach((point, i) => {
@@ -86,7 +86,7 @@ const ChessGraph = (() => {
       if (hover === null) return;
       const { chance, label, rating } = points[hover];
       const value = document.createElement('strong');
-      value.textContent = chance === null ? 'Not analysed yet' : `${Math.round(chance)}%`;
+      value.textContent = chance === null ? 'Not analyzed yet' : `${Math.round(chance)}%`;
       tooltip.replaceChildren(value, ` ${label}${rating ? `, ${rating}` : ''}`);
       const half = tooltip.offsetWidth / 2;
       tooltip.style.left = `${Math.min(width() - half, Math.max(half, x(hover)))}px`;

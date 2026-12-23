@@ -461,7 +461,7 @@
     tree.main[2].result.score = { cp: 300 };
     equal(ChessAnalysis.review(tree.main[2]).rating, null);
     tree.main[1].result = null;
-    equal(ChessAnalysis.review(tree.main[2]), null, 'not analysed yet');
+    equal(ChessAnalysis.review(tree.main[2]), null, 'not analyzed yet');
   });
   test('lines of best play are written in notation', () => {
     const start = ChessEngine.fromFEN(ChessEngine.START_FEN);
@@ -560,7 +560,34 @@
     equal(ChessAnalysis.review(judged(onlyMove, { after: 5 })).isBad, false);
     equal(label('1. e4 d5 2. Bb5+ c6', { after: 60 }), 'best', 'one of several answers to a check');
     equal(label('1. e4', { after: 60 }), 'best');
-    equal(label('1. e4', { before: 60, after: 57, best: false }), null, 'a good move');
+    equal(label('1. e4', { before: 60, after: 58.1, best: false }), 'excellent');
+    equal(label('1. e4', { before: 60, after: 57.9, best: false }), 'good');
+    equal(label('1. e4', { before: 60, after: 55.1, best: false }), 'good');
+    equal(label('1. e4', { before: 60, after: 54.9, best: false }), 'inaccuracy');
+  });
+  test('book moves', () => {
+    const { main } = ChessAnalysis.createTree(readOne('1. d4 Nf6 2. c4 e6 3. Nc3 Bb4 4. h4 a5'), ChessOpenings);
+    equal(main.map((n) => n.isBook).slice(1), [true, true, true, true, true, true, false, false]);
+    equal(ChessAnalysis.openingOf(main[6]), 'Nimzo-Indian Defense');
+    equal(ChessAnalysis.openingOf(main[8]), 'Nimzo-Indian Defense', 'the last opening reached');
+    const swapped = ChessAnalysis.createTree(readOne('1. c4 e6 2. Nc3 Nf6 3. d4 Bb4'), ChessOpenings);
+    equal(ChessAnalysis.openingOf(swapped.main[6]), 'Nimzo-Indian Defense', 'another move order');
+    equal(ChessOpenings.has(ChessEngine.fromFEN('4k3/8/8/8/8/8/4P3/4K3 w - - 0 1')), false);
+  });
+  test('book moves: a poor one is still called poor', () => {
+    const review = (options) => {
+      const node = judged('1. e4 e5', options);
+      node.isBook = true;
+      return { ...ChessAnalysis.review(node), asks: ChessAnalysis.extraQuestions(node).length };
+    };
+    const label = (options) => review(options).label;
+    equal(label({ after: 60, alternative: 10 }), 'book', 'not great');
+    equal(label({ after: 60 }), 'book', 'not best');
+    equal(label({ before: 60, after: 54, best: false }), 'book', 'an inaccuracy');
+    equal(review({ before: 60, after: 54, best: false }).isBad, false);
+    equal(label({ before: 60, after: 50, best: false }), 'mistake');
+    equal(label({ before: 60, after: 30, best: false }), 'blunder');
+    equal(review({ after: 60 }).asks, 0, 'no more questions');
   });
   test('obvious moves are never great', () => {
     const only = { after: 60, alternative: 5 };
@@ -766,7 +793,7 @@
     equal(game.sans, ['f3', 'e5', 'g4', 'Qh4#'], 'moves can be read back');
     equal([game.headers.White, game.headers.Black, game.result], [headers.White, 'Bob', '0-1']);
     equal(game.headers.WhiteReview.split(', ').slice(1),
-      ['brilliant 0', 'great 0', 'best 0', 'good 0', 'forced 0', 'inaccuracy 1', 'miss 0', 'mistake 0', 'blunder 1']);
+      ['brilliant 0', 'great 0', 'best 0', 'excellent 0', 'good 0', 'forced 0', 'book 0', 'inaccuracy 1', 'miss 0', 'mistake 0', 'blunder 1']);
     const has = (part) => equal(text.replace(/\n/g, ' ').includes(part), true, part);
     has('1. f3 $6 {[%eval -0.60] inaccuracy, 51.8 to 44.5. Better: e4. Then: e5}');
     has('1... e5 {[%eval -0.70] best, 55.5 to 56.4}');
@@ -775,7 +802,7 @@
     equal(text.split('\n\n')[1].split('\n').every((line) => line.length <= 80), true, 'short lines');
     const black = treeOf(withFEN('6k1/8/8/8/8/8/8/K6R b - - 0 5', 'Kf7'));
     black.main.forEach((node) => { node.result = { score: { cp: 900 }, best: 'g8g7', line: [] }; });
-    equal(ChessExport.toPGN(black, {}, '*').includes('5... Kf7 {[%eval 9.00] good'), true, 'Black to start');
+    equal(ChessExport.toPGN(black, {}, '*').includes('5... Kf7 {[%eval 9.00] excellent'), true, 'Black to start');
   });
 
   // ---- Reading Stockfish's answers ----

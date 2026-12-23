@@ -11,7 +11,7 @@
 </head>
 <body>
   <nav class="site" aria-label="Pages">
-    <a href="index.html" aria-current="page">Analyse</a>
+    <a href="index.html" aria-current="page">Analyze</a>
     <a href="board.html">Analysis board</a>
     <a href="play.html">Play</a>
   </nav>
@@ -34,7 +34,7 @@
     </div>
 
     <section id="load-view" class="panel" aria-label="Choose a game">
-      <h1>Analyse a game</h1>
+      <h1>Analyze a game</h1>
 
       <form id="chesscom-form">
         <label class="field" for="username">Chess.com username</label>
@@ -48,7 +48,7 @@
         <label class="field" for="link">Or a Chess.com game link</label>
         <div class="row">
           <input id="link" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="chess.com/game/live/..." aria-describedby="link-note" required>
-          <button type="submit">Analyse</button>
+          <button type="submit">Analyze</button>
         </div>
         <p id="link-note" class="muted">Also needs the username of either player, above.</p>
       </form>
@@ -57,7 +57,7 @@
         <label class="field" for="pgn">Or paste a game in PGN format</label>
         <textarea id="pgn" rows="7" spellcheck="false" placeholder="1. e4 e5 2. Nf3 Nc6 ..."></textarea>
         <div class="row">
-          <button type="submit" class="primary">Analyse</button>
+          <button type="submit" class="primary">Analyze</button>
           <button type="button" id="choose-file">Open a PGN file</button>
           <input type="file" id="file" accept=".pgn,.txt" hidden>
         </div>
@@ -71,6 +71,7 @@
       <header>
         <h1 id="players"></h1>
         <p id="details" class="muted"></p>
+        <p id="opening"></p>
       </header>
 
       <div id="progress-row">
@@ -127,7 +128,7 @@
 
       <div class="actions">
         <button type="button" id="practise" class="primary">Practice mistakes</button>
-        <button type="button" id="another">Analyse another game</button>
+        <button type="button" id="another">Analyze another game</button>
         <button type="button" id="export">Export review</button>
       </div>
     </section>
@@ -181,12 +182,15 @@
     Analysis by <a href="https://stockfishchess.org">Stockfish</a>, using
     <a href="https://github.com/nmrugg/stockfish.js/tree/v19.0.1">Stockfish.js 19.0.1</a>
     (<a href="vendor/stockfish/Copying.txt">GPL-3.0 licence</a>).
+    Opening names are from <a href="https://github.com/lichess-org/chess-openings">Lichess's list</a>.
     Piece sets are by <a href="vendor/pieces/README.md">their own authors</a>.
     Win chances use <a href="https://lichess.org/page/accuracy">Lichess's formula</a>.
   </footer>
 
   <script src="js/engine.js"></script>
   <script src="js/notation.js"></script>
+  <script src="vendor/openings/data.js"></script>
+  <script src="js/openings.js"></script>
   <script src="js/analysis.js"></script>
   <script src="js/export.js"></script>
   <script src="js/stockfish.js"></script>
