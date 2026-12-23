@@ -430,6 +430,178 @@
     equal(ChessAnalysis.lineToSan(start, ['e2e4', 'e2e4']), ['e4'], 'stops at an impossible move');
   });
 
+  // ---- Good moves ----
+
+  const MORPHY = '1. e4 e5 2. Nf3 d6 3. d4 Bg4 4. dxe5 Bxf3 5. Qxf3 dxe5 6. Bc4 Nf6 7. Qb3 Qe7 8. Nc3 c6 9. Bg5 b5 10. Nxb5 cxb5 11. Bxb5+ Nbd7 12. O-O-O Rd8 13. Rxd7 Rxd7 14. Rd1 Qe6 15. Bxd7+ Nxd7 16. Qb8+ Nxb8 17. Rd8#';
+  const FISCHER = '1. Nf3 Nf6 2. c4 g6 3. Nc3 Bg7 4. d4 O-O 5. Bf4 d5 6. Qb3 dxc4 7. Qxc4 c6 8. e4 Nbd7 9. Rd1 Nb6 10. Qc5 Bg4 11. Bg5 Na4 12. Qa3 Nxc3 13. bxc3 Nxe4 14. Bxe7 Qb6 15. Bc4 Nxc3 16. Bc5 Rfe8+ 17. Kf1 Be6 18. Bxb6 Bxc4+';
+  const withFEN = (fen, line) => `[SetUp "1"]\n[FEN "${fen}"]\n\n${line}`;
+  const ONE_RETREAT = withFEN('6k1/6b1/8/8/p7/8/8/N6K w - - 0 1', 'Nc2');
+  const QUEEN_RECAPTURE = withFEN('6k1/8/4pn2/3P4/8/8/8/3Q2K1 b - - 0 1', 'Nxd5 Qxd5');
+
+  // The move at this ply (the last one by default), with chances for the player who
+  // made it in place of Stockfish's scores. best: it was Stockfish's first choice.
+  function judged(pgn, { ply, before, after, alternative, queen, best = true, earlier = before }) {
+    const { main } = treeOf(pgn);
+    const node = main[ply || main.length - 1];
+    const color = node.parent.position.turn;
+    const result = (score, choice = null) => ({
+      score: typeof score === 'number' ? { cp: cpFor(color === 'w' ? score : 100 - score) } : score,
+      best: choice, line: choice ? [choice] : [],
+    });
+    const uci = ChessNotation.toUci(node.move);
+    const other = ChessEngine.legalMoves(node.parent.position).map(ChessNotation.toUci).find((m) => m !== uci);
+    node.parent.result = result(before === undefined ? after : before, best ? uci : other);
+    node.result = result(after);
+    if (node.parent.parent) node.parent.parent.result = result(earlier === undefined ? after : earlier);
+    if (alternative !== undefined) node.extra.alternative = result(alternative);
+    if (queen !== undefined) node.extra.queen = queen.score ? queen : result(queen);
+    return node;
+  }
+  const labelOf = (pgn, options) => ChessAnalysis.review(judged(pgn, options)).rating;
+
+  test('material is counted after captures play out', () => {
+    const count = (pgn, ply) => {
+      const { main } = treeOf(pgn);
+      const node = main[ply || main.length - 1];
+      return ChessAnalysis.materialAfter(node.parent.position, node.move);
+    };
+    equal(count('1. e4 d5 2. exd5'), 0, 'an even trade');
+    equal(count('1. e4 e5 2. Nf3 Nc6 3. Nxe5'), -2, 'knight for a pawn');
+    equal(count(MORPHY, 31), -10, 'queen given up, already 1 behind');
+    equal(count(withFEN('8/2P5/8/8/8/k7/8/2K5 w - - 0 1', 'c8=N')), 3, 'promotion');
+    equal(count('1. e4 a6 2. e5 d5 3. exd6'), 0, 'en passant, taken back');
+  });
+  test('obvious moves', () => {
+    const obvious = (pgn, ply) => {
+      const { main } = treeOf(pgn);
+      return ChessAnalysis.isObvious(main[ply || main.length - 1]);
+    };
+    equal(obvious(withFEN('k7/8/1R6/8/8/8/8/7K b - - 0 1', 'Ka7')), true, 'only legal move');
+    equal(obvious('1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Bxc6 dxc6'), true, 'recapture');
+    equal(obvious('1. e4 d5 2. exd5'), true, 'taking the pawn that just moved');
+    equal(obvious('1. e4 a6 2. e5 d5 3. exd6'), true, 'en passant');
+    equal(obvious('1. e4 e5 2. Nf3 Nc6 3. a3 Qg5 4. h3 a6 5. Nxg5'), true, 'free piece');
+    equal(obvious(ONE_RETREAT), true, 'the only safe square for an attacked piece');
+    equal(obvious('1. e4 d5 2. Bb5+ c6'), true, 'answering a check');
+    equal(obvious(MORPHY), true, 'giving checkmate');
+    equal(obvious('1. e4'), false, 'a quiet move');
+    equal(obvious('1. e4 e5'), false, 'a quiet move by Black');
+    equal(obvious(MORPHY, 27), false, '14.Rd1');
+    equal(obvious(FISCHER), false, '18...Bxc4+');
+  });
+  test('sacrifices', () => {
+    const sacrifice = (pgn, ply) => {
+      const { main } = treeOf(pgn);
+      return ChessAnalysis.isSacrifice(main[ply || main.length - 1]);
+    };
+    equal(sacrifice(MORPHY, 31), true, '16.Qb8+');
+    equal(sacrifice(FISCHER, 22), true, '11...Na4');
+    equal(sacrifice(FISCHER, 34), true, '17...Be6');
+    equal(sacrifice(QUEEN_RECAPTURE), true, 'a recapture that loses the queen');
+    equal(sacrifice('1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Bxc6'), false, 'an even trade');
+    equal(sacrifice(withFEN('6k1/8/2p1p3/3p4/2N1B3/8/8/6K1 w - - 0 1', 'Ne5')), false, 'one piece was lost anyway');
+  });
+  test('great moves: cut-offs for both colours', () => {
+    for (const pgn of ['1. e4', '1. e4 e5']) {
+      const label = (options) => labelOf(pgn, options);
+      equal(label({ after: 60, alternative: 39.9 }), 'great', 'far better than the rest');
+      equal(label({ after: 60, alternative: 40.1 }), null, 'not far enough');
+      equal(label({ after: 45.1, alternative: 10 }), 'great', 'holding on');
+      equal(label({ after: 44.9, alternative: 10 }), null, 'still losing');
+      equal(label({ before: 61.9, after: 60, alternative: 30, best: false }), 'great', 'nearly best');
+      equal(label({ before: 62.1, after: 60, alternative: 30, best: false }), null, 'not near enough');
+      equal(label({ after: 60 }), null, 'other moves not checked yet');
+    }
+  });
+  test('obvious moves are never great', () => {
+    const only = { after: 60, alternative: 5 };
+    for (const pgn of ['1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Bxc6 dxc6', '1. e4 d5 2. exd5', '1. e4 d5 2. Bb5+ c6',
+      ONE_RETREAT]) equal(labelOf(pgn, only), null, pgn);
+    const { main } = treeOf('1. e4 e5 2. Nf3 d6 3. d4 exd4 4. Nxd4 Nf6 5. Nc3 Nc6 6. Nxc6 bxc6');
+    equal(ChessAnalysis.isObvious(main[7]) && ChessAnalysis.isObvious(main[12]), true, 'both sides of a trade');
+  });
+  test('brilliant sacrifices: cut-offs for both colours', () => {
+    for (const [pgn, ply] of [[MORPHY, 31], [FISCHER, 34]]) {
+      const label = (options) => labelOf(pgn, { ply, ...options });
+      equal(label({ after: 80, alternative: 78 }), 'brilliant', 'no need to be the only good move');
+      equal(label({ after: 50.1, alternative: 45 }), 'brilliant', 'not worse afterwards');
+      equal(label({ after: 49.9, alternative: 45 }), null, 'worse afterwards');
+      equal(label({ after: 97, alternative: 89.9 }), 'brilliant');
+      equal(label({ after: 97, alternative: 90.1 }), null, 'already winning');
+      equal(label({ before: 85, after: 80, alternative: 70, best: false }), 'inaccuracy', 'not good enough');
+      equal(label({ after: 80 }), null, 'other moves not checked yet');
+    }
+    equal(labelOf(QUEEN_RECAPTURE, { after: 80, alternative: 50 }), 'brilliant', 'even when recapturing');
+    equal(labelOf(MORPHY, { ply: 31, before: mate('w', 2), after: mate('w', 1), alternative: 75 }), 'brilliant', 'forcing mate');
+  });
+
+  const PROMOTIONS = {
+    mate: withFEN('6br/5Ppk/7p/8/8/8/8/K7 w - - 0 1', 'f8=N#'),
+    blackMate: withFEN('k7/8/8/8/8/7P/5pPK/6BR b - - 0 1', 'f1=N#'),
+    stalemate: withFEN('8/k1P5/2K5/8/8/8/8/8 w - - 0 1', 'c8=R'),
+    saavedra: withFEN('8/2P5/8/8/3r4/8/2K5/k7 w - - 0 1', 'c8=R'),
+    escape: withFEN('8/1n2P2k/8/8/4K3/8/5PPP/8 w - - 0 1', 'e8=N'),
+    fork: withFEN('8/2q1P1k1/8/8/PP6/8/8/4K3 w - - 0 1', 'e8=N+'),
+  };
+  const queenLine = (cp, line) => ({ score: { cp }, best: line[0], line });
+  const escapeLine = queenLine(-100, ['e7e8q', 'b7d6', 'e4d5', 'd6e8']);
+  test('brilliant underpromotions', () => {
+    equal(labelOf(PROMOTIONS.mate, { before: mate('w', 1), after: mate('w', 0) }), 'brilliant', 'checkmate');
+    equal(labelOf(PROMOTIONS.blackMate, { before: mate('b', 1), after: mate('b', 0) }), 'brilliant', 'checkmate by Black');
+    equal(labelOf(PROMOTIONS.stalemate, { after: 95 }), 'brilliant', 'queen would be stalemate');
+    equal(labelOf(PROMOTIONS.saavedra, { after: 95, queen: 50 }), 'brilliant', 'queen would only draw');
+    equal(labelOf(PROMOTIONS.escape, { after: 80, queen: 69.9 }), 'brilliant', 'queen would be forked');
+    equal(labelOf(PROMOTIONS.fork, { after: mate('w', 4), queen: 97 }), 'brilliant', 'only this forces mate');
+  });
+  test('underpromotions that are not brilliant', () => {
+    equal(labelOf(PROMOTIONS.escape, { after: 80, queen: 70.1 }), null, 'a queen is as good');
+    equal(labelOf(PROMOTIONS.escape, { after: 80 }), null, 'queen not checked yet');
+    equal(labelOf(PROMOTIONS.escape, { after: 44.9, queen: 5 }), null, 'still losing');
+    equal(labelOf(PROMOTIONS.escape, { before: 90, after: 60, queen: 40, best: false }), 'blunder', 'a poor move');
+    equal(labelOf(PROMOTIONS.fork, { after: mate('w', 4), queen: { score: mate('w', 6), best: null, line: [] } }), null, 'both force mate');
+    const rookMate = withFEN('6k1/3P1ppp/8/8/8/8/8/K7 w - - 0 1', 'd8=R#');
+    equal(labelOf(rookMate, { before: mate('w', 1), after: mate('w', 0) }), null, 'a queen is checkmate too');
+    equal(labelOf(withFEN('8/2P5/8/8/8/k7/8/2K5 w - - 0 1', 'c8=Q'), { after: 95, queen: 10 }), null, 'a queen promotion');
+  });
+  test('misses', () => {
+    for (const pgn of ['1. e4 e5', '1. e4 e5 2. Nf3']) {
+      const label = (options) => labelOf(pgn, { best: false, earlier: 50, ...options });
+      equal(label({ before: 75, after: 50 }), 'miss');
+      equal(label({ before: 70.1, after: 59.9 }), 'miss');
+      equal(label({ before: 69.9, after: 50 }), 'blunder', 'not a winning chance');
+      equal(label({ before: 75, after: 61 }), 'mistake', 'still better');
+      equal(label({ before: 75, after: 39.9 }), 'blunder', 'now losing');
+      equal(label({ before: 75, after: 50, earlier: 72 }), 'blunder', 'no mistake to punish');
+    }
+    const { main } = treeOf('1. e4 e5');
+    [{ cp: 0 }, { cp: -400 }, { cp: 0 }].forEach((score, i) => { main[i].result = { score, best: 'a2a3', line: [] }; });
+    equal(ChessAnalysis.mistakes({ main }, ['b']).map((n) => n.san), ['e5'], 'misses can be practised');
+    equal(ChessAnalysis.mistakes({ main }, ['w']).map((n) => n.san), ['e4']);
+  });
+  test('only poor moves count as bad', () => {
+    const isBad = (options) => ChessAnalysis.review(judged('1. e4', options)).isBad;
+    equal(isBad({ after: 60, alternative: 10 }), false, 'great');
+    equal(isBad({ after: 60 }), false, 'best');
+    equal(isBad({ before: 60, after: 54, best: false }), true, 'inaccuracy');
+    equal(isBad({ before: 60, after: 40, best: false }), true, 'blunder');
+  });
+  test('extra questions for Stockfish', () => {
+    const ask = (pgn, options) => ChessAnalysis.extraQuestions(judged(pgn, options));
+    const [first, ...rest] = ask('1. e4', { after: 60 });
+    equal([first.key, first.turn, rest.length], ['alternative', 'w', 0]);
+    equal(first.position, `fen ${ChessEngine.START_FEN}`, 'the position before the move');
+    const moves = first.limit.split('searchmoves ')[1].split(' ');
+    equal([moves.length, moves.includes('e2e4')], [19, false], 'every other move');
+    equal(ask('1. e4', { after: 60, alternative: 50 }), [], 'already answered');
+    equal(ask('1. e4', { before: 60, after: 50, best: false }), [], 'poor move');
+    equal(ask('1. e4 d5 2. exd5', { after: 60 }), [], 'obvious move');
+    equal(ask(PROMOTIONS.mate, { after: mate('w', 0) }), [], 'settled by the rules');
+    const [queen] = ask(PROMOTIONS.escape, { after: 80, alternative: 40 });
+    equal([queen.key, queen.limit.split('searchmoves ')[1]], ['queen', 'e7e8q']);
+    const [accepted] = ask(MORPHY, { ply: 31, after: 95, alternative: 75 });
+    equal([accepted.key, accepted.turn, accepted.position.endsWith('b3b8 d7b8')], ['accepted', 'w', true]);
+  });
+
   // ---- Reading Stockfish's answers ----
 
   test('a late warning that a score has changed is used', () => {
