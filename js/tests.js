@@ -517,11 +517,11 @@
     };
     equal(obvious(withFEN('k7/8/1R6/8/8/8/8/7K b - - 0 1', 'Ka7')), true, 'only legal move');
     equal(obvious('1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Bxc6 dxc6'), true, 'recapture');
-    equal(obvious('1. e4 d5 2. exd5'), true, 'taking the pawn that just moved');
-    equal(obvious('1. e4 a6 2. e5 d5 3. exd6'), true, 'en passant');
-    equal(obvious('1. e4 e5 2. Nf3 Nc6 3. a3 Qg5 4. h3 a6 5. Nxg5'), true, 'free piece');
-    equal(obvious(ONE_RETREAT), true, 'the only safe square for an attacked piece');
-    equal(obvious('1. e4 d5 2. Bb5+ c6'), true, 'answering a check');
+    equal(obvious('1. e4 d5 2. exd5'), false, 'not a recapture');
+    equal(obvious('1. e4 a6 2. e5 d5 3. exd6'), false, 'en passant');
+    equal(obvious('1. e4 e5 2. Nf3 Nc6 3. a3 Qg5 4. h3 a6 5. Nxg5'), false, 'free piece: it still has to be seen');
+    equal(obvious(ONE_RETREAT), false, 'the only safe square for an attacked piece');
+    equal(obvious('1. e4 d5 2. Bb5+ c6'), false, 'one of several answers to a check');
     equal(obvious(MORPHY), true, 'giving checkmate');
     equal(obvious('1. e4'), false, 'a quiet move');
     equal(obvious('1. e4 e5'), false, 'a quiet move by Black');
@@ -591,8 +591,8 @@
   });
   test('obvious moves are never great', () => {
     const only = { after: 60, alternative: 5 };
-    for (const pgn of ['1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Bxc6 dxc6', '1. e4 d5 2. exd5', '1. e4 d5 2. Bb5+ c6',
-      ONE_RETREAT]) equal(labelOf(pgn, only), null, pgn);
+    for (const pgn of ['1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Bxc6 dxc6', '1. e4 d5 2. exd5 Qxd5']) equal(labelOf(pgn, only), null, pgn);
+    for (const pgn of ['1. e4 d5 2. exd5', '1. e4 d5 2. Bb5+ c6', ONE_RETREAT]) equal(labelOf(pgn, only), 'great', pgn);
     const { main } = treeOf('1. e4 e5 2. Nf3 d6 3. d4 exd4 4. Nxd4 Nf6 5. Nc3 Nc6 6. Nxc6 bxc6');
     equal(ChessAnalysis.isObvious(main[7]) && ChessAnalysis.isObvious(main[12]), true, 'both sides of a trade');
   });
@@ -688,7 +688,7 @@
     equal([moves.length, moves.includes('e2e4')], [19, false], 'every other move');
     equal(ask('1. e4', { after: 60, alternative: 50 }), [], 'already answered');
     equal(ask('1. e4', { before: 60, after: 50, best: false }), [], 'poor move');
-    equal(ask('1. e4 d5 2. exd5', { after: 60 }), [], 'obvious move');
+    equal(ask('1. e4 d5 2. exd5 Qxd5', { after: 60 }), [], 'obvious move');
     equal(ask(PROMOTIONS.mate, { after: mate('w', 0) }), [], 'settled by the rules');
     const [queen] = ask(PROMOTIONS.escape, { after: 80, alternative: 40 });
     equal([queen.key, queen.limit.split('searchmoves ')[1]], ['queen', 'e7e8q']);
@@ -781,6 +781,34 @@
     equal(why('1. e4', 60, 55), '', 'other moves need no explanation');
   });
 
+  test('explanations: bad moves', () => {
+    const why = (pgn, { better, reply, ...options }) => {
+      const node = judged(pgn, { before: 60, after: 30, best: false, ...options });
+      if (better) Object.assign(node.parent.result, { best: better[0], line: better });
+      if (reply) Object.assign(node.result, { best: reply[0], line: reply });
+      return ChessAnalysis.explain(node);
+    };
+    equal(why('1. f3 e5 2. g4', { after: mate('b', 1), reply: ['d8h4'] }), 'Allows 2... Qh4, which is checkmate.');
+    equal(why('1. e4', { after: mate('b', 4), reply: ['e7e5'] }), 'Lets Black force checkmate in 4, starting with 1... e5.');
+    equal(why('1. f3 e5 2. g4 a6', { before: mate('b', 1), after: 50, better: ['d8h4'] }), 'Misses 2... Qh4, which is checkmate.');
+    equal(why('1. e4', { before: mate('w', 3), after: 50, better: ['d2d4'] }), 'Misses a forced checkmate in 3, starting with 1. d4.');
+    equal(why('1. e4', { before: mate('w', 3), after: 95, better: ['d2d4'] }), '', 'still winning, so not a bad move');
+    equal(why('1. e4 e5 2. Nf3 Nc6 3. Ng5', { better: ['f1c4'], reply: ['d8g5'] }), 'Loses a knight to 3... Qxg5.');
+    equal(why('1. e4 e5 2. Nf3 Nc6 3. Nxe5', { better: ['f1c4'], reply: ['c6e5'] }),
+      "Loses about 2 pawns' worth of material, starting with 3... Nxe5.");
+    equal(why('1. e4 e5 2. Qh5 Nc6 3. Bc4 Nf6 4. a3', { better: ['h5f7'], reply: ['f6h5'] }), 'Loses the queen to 4... Nxh5.');
+    equal(why('1. e4 e5 2. Qh5 Nc6 3. a3 Nf6 4. Qg6', { better: ['h5f3'], reply: ['h7g6'] }), 'Loses the queen to 4... hxg6.');
+    equal(why(withFEN('4k3/8/8/8/8/2q5/8/R3K3 w Q - 0 1', '1. Ke2'), { better: ['a1d1'], reply: ['c3a1'] }), 'Loses a rook to 1... Qxa1.');
+    // Nc7+ forks king and rook, which a quiet move allowed.
+    const fork = withFEN('r3k3/8/7p/1N6/8/8/8/4K3 b - - 0 1', '1... h5');
+    equal(why(fork, { better: ['e8d7'], reply: ['b5c7', 'e8d7', 'c7a8'] }), 'Allows 2. Nc7+, which forks the king and rook.');
+    const free = withFEN('4k3/8/8/3r4/8/2N5/7P/4K3 w - - 0 1', '1. h3');
+    equal(why(free, { before: 90, after: 55, better: ['c3d5'], reply: ['d5a5'] }), 'Misses 1. Nxd5, which wins a rook.');
+    equal(why('1. e4 e5 2. a3', { before: 58, better: ['g1f3'], reply: ['g8f6'] }), 'White was a little better. Now Black is ahead.', 'nothing to count');
+    equal(why('1. e4', { before: 50, after: 42 }), 'It was about level, and still is, but Black now has it a little easier.');
+    equal(why('1. e4', { before: 95, after: 75 }), 'White is still winning, but by less than before.');
+    equal(why('1. e4', { before: 30, after: 10 }), 'White was already behind, and this makes it worse.');
+  });
   test('exporting a review', () => {
     const tree = treeOf('1. f3 e5 2. g4 Qh4#');
     const scores = [{ cp: 20 }, { cp: -60 }, { cp: -70 }, mate('b', 1), mate('b', 0)];

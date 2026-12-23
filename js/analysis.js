@@ -225,15 +225,13 @@ const ChessAnalysis = (() => {
     return after <= before - SACRIFICE && otherwise >= after + SACRIFICE;
   }
 
-  // Moves nobody needs praising for, even when everything else loses.
+  // Moves nobody needs praising for, even when everything else loses: the only legal
+  // move, checkmate, and taking back what was just taken.
   const isObvious = (node) => remember(node, 'obvious', () => {
     const { move, parent, position } = node;
-    if (otherMoves(node).length === 0 || ChessEngine.inCheck(parent.position)) return true;
+    if (otherMoves(node).length === 0) return true;
     if (ChessEngine.status(position).reason === 'checkmate') return true;
-    const takesLastMoved = move.flag === 'enpassant' || (move.captured && parent.move && parent.move.to === move.to);
-    if (takesLastMoved) return true;
-    const { after, otherwise } = material(node);
-    return after >= otherwise + 1; // simple counting finds it
+    return Boolean(move.captured && parent.move && parent.move.captured && parent.move.to === move.to);
   });
 
   const isUnderpromotion = ({ move }) => Boolean(move.promotion) && move.promotion !== 'q';
@@ -420,12 +418,85 @@ const ChessAnalysis = (() => {
   const numbered = (position, san) => `${ChessNotation.moveNumber(position)} ${san}`;
 
   function explain(node) {
-    const { rating, label } = review(node) || {};
+    const { rating, label, isBad } = review(node) || {};
     if (label === 'book') return openingOf(node);
+    if (isBad) return explainBad(node);
     if (rating === 'great') return explainGreat(node);
     if (rating !== 'brilliant') return '';
     return isUnderpromotion(node) && underpromotionReason(node)
       ? explainUnderpromotion(node) : explainSacrifice(node);
+  }
+
+  // What a bad move gave away: a checkmate, some material, or just the better position.
+  function explainBad(node) {
+    const { parent, position, result } = node;
+    const color = parent.position.turn;
+    const opponent = COLORS[position.turn];
+    const san = (from, uci) => numbered(from, (lineToSan(from, [uci])[0] || '').replace(/#$/, ''));
+    const reply = result.best && san(position, result.best);
+    const better = parent.result.best && san(parent.position, parent.result.best);
+
+    if (reply && result.score.winner === position.turn) {
+      return result.score.mate === 1 ? `Allows ${reply}, which is checkmate.`
+        : `Lets ${opponent} force checkmate in ${result.score.mate}, starting with ${reply}.`;
+    }
+    if (better && parent.result.score.winner === color) {
+      return parent.result.score.mate === 1 ? `Misses ${better}, which is checkmate.`
+        : `Misses a forced checkmate in ${parent.result.score.mate}, starting with ${better}.`;
+    }
+
+    // Compare the material at the end of Stockfish's two lines with what there was before.
+    const { before } = material(node);
+    const kept = leadAfter(position, result.line, color);
+    const possible = leadAfter(parent.position, parent.result.line, color);
+    const [punished] = playLine(position, result.line.slice(0, 1));
+    const [missed] = playLine(parent.position, parent.result.line.slice(0, 1));
+    const amount = (pawns) => (pawns >= 8 ? 'a lot of material' : `about ${pawns} pawns' worth of material`);
+    const isWhole = ({ captured }, pawns) => captured && captured.type !== 'p' && valueOf(captured) === pawns;
+    const lost = Math.min(before, possible) - kept;
+    if (punished && lost >= 2) {
+      const forked = forkedBy(punished);
+      if (forked) return `Allows ${reply}, which forks ${forked}.`;
+      return isWhole(punished.move, lost) ? `Loses ${a(punished.move.captured.type)} to ${reply}.`
+        : `Loses ${amount(lost)}, starting with ${reply}.`;
+    }
+    const gain = possible - before;
+    if (missed && gain >= 2 && possible - kept >= 2) {
+      const forked = forkedBy(missed);
+      if (forked) return `Misses ${better}, which forks ${forked}.`;
+      return isWhole(missed.move, gain) ? `Misses ${better}, which wins ${a(missed.move.captured.type)}.`
+        : `Misses a chance to win ${amount(gain)}, starting with ${better}.`;
+    }
+
+    const mover = COLORS[color];
+    const { before: was, after: is } = chances(node);
+    if (is >= WINNING) return `${mover} is still winning, but by less than before.`;
+    if (was < LEVEL[0]) return `${mover} was already behind, and this makes it worse.`;
+    if (was < 55 && is >= LEVEL[0]) return `It was about level, and still is, but ${opponent} now has it a little easier.`;
+    const then = was >= WINNING ? `${mover} was winning.` : was > LEVEL[1] ? `${mover} was ahead.`
+      : was >= 55 ? `${mover} was a little better.` : 'It was about level.';
+    const now = is > LEVEL[1] ? `${mover} is only a little ahead` : is >= LEVEL[0] ? 'it is about level' : `${opponent} is ahead`;
+    return `${then} Now ${now}.`;
+  }
+
+  // This player's lead in pawns after a line of play, once any captures left over are done.
+  function leadAfter(position, line, color) {
+    const played = playLine(position, line.slice(0, COUNT_DEPTH));
+    const end = played.length > 0 ? played[played.length - 1].after : position;
+    return end.turn === color ? settle(end) : -settle(end);
+  }
+
+  // The two most valuable pieces attacked at once by a move that captures nothing, such
+  // as "the king and rook", or null. They must be worth more than the attacker.
+  function forkedBy({ move, after }) {
+    const piece = after.board[move.to];
+    if (move.captured || !['n', 'p'].includes(piece.type)) return null;
+    const targets = attackedBy(after, move.to).map((sq) => after.board[sq])
+      .filter((target) => target.type === 'k' || valueOf(target) > valueOf(piece))
+      .sort((p, q) => (q.type === 'k') - (p.type === 'k') || valueOf(q) - valueOf(p));
+    if (targets.length < 2) return null;
+    const [first, second] = targets.map((target) => NAMES[target.type]);
+    return first === second ? `two ${first}s` : `the ${first} and ${second}`;
   }
 
   // The name of the opening that led to this node, or '' if there wasn't one.
@@ -476,10 +547,7 @@ const ChessAnalysis = (() => {
 
   // Whether the player to move regains this lead in pawns within a few moves of best play.
   function winsBack(position, line, lead) {
-    const color = position.turn;
-    const played = playLine(position, line.slice(0, COUNT_DEPTH));
-    const end = played.length > 0 ? played[played.length - 1].after : position;
-    return (end.turn === color ? settle(end) : -settle(end)) >= lead;
+    return leadAfter(position, line, position.turn) >= lead;
   }
 
   function explainUnderpromotion(node) {
