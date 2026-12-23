@@ -1,0 +1,612 @@
+/* The analysis page: loads a game, has Stockfish check it, and shows what it found. */
+(() => {
+  'use strict';
+
+  const LIMIT = 'nodes 200000'; // how hard to think about each position
+  const LINE_LENGTH = 8; // moves of best play to show
+  const MAX_LISTED = 200;
+  const SYMBOLS = { inaccuracy: '?!', mistake: '?', blunder: '??' };
+  const PHRASES = { inaccuracy: 'an inaccuracy', mistake: 'a mistake', blunder: 'a blunder' };
+  const { COLORS, NAMES } = ChessBoard;
+  const $ = (id) => document.getElementById(id);
+
+  const START = { moves: [], positions: [ChessEngine.fromFEN(ChessEngine.START_FEN)] };
+  let tree = ChessAnalysis.createTree(START);
+  let current = tree.main[0]; // the move being looked at
+  let view = 'load'; // 'load', 'review' or 'practice'
+  let job = null; // the whole-game analysis while it runs
+  let engine = null; // for single positions, started when first needed
+  let progress = null; // an unfinished result for the current position
+  let practice = null;
+  let playerColor = 'w'; // whose mistakes to practise first
+  let loadNumber = 0; // goes up with each request, so late replies can be ignored
+
+  const board = ChessBoard.create($('board'), {
+    getView: () => ({ position: current.position, lastMove: current.move }),
+    movesFrom(sq) {
+      const waiting = practice !== null && practice.state !== 'guess';
+      if (view === 'load' || waiting) return [];
+      return ChessEngine.legalMoves(current.position).filter((m) => m.from === sq);
+    },
+    onMove(move) {
+      if (view === 'practice') guess(move);
+      else goTo(tree.add(current, move));
+    },
+  });
+  const graph = ChessGraph.create($('plot'), (index) => goTo(tree.main[index]));
+
+  function element(name, className, text) {
+    const el = document.createElement(name);
+    el.className = className;
+    el.textContent = text;
+    return el;
+  }
+
+  function setView(name) {
+    view = name;
+    for (const other of ['load', 'review', 'practice']) $(`${other}-view`).hidden = other !== name;
+    document.querySelector('.steps').classList.toggle('practising', name !== 'review');
+    $('eval-bar').classList.toggle('concealed', name !== 'review');
+  }
+
+  // ---- Choosing a game ----
+
+  function showMessage(text, isError = false) {
+    $('load-message').textContent = text;
+    $('load-message').classList.toggle('error', isError);
+  }
+
+  function listGames(items) {
+    $('games').replaceChildren(...items.slice(0, MAX_LISTED).map(({ title, details, open }) => {
+      const button = element('button', 'game', '');
+      button.type = 'button';
+      button.append(element('span', '', title), element('span', 'muted', details));
+      button.addEventListener('click', open);
+      const item = document.createElement('li');
+      item.append(button);
+      return item;
+    }));
+  }
+
+  // Runs something that may fail because of the game itself, and says why.
+  function attempt(run) {
+    try {
+      run();
+    } catch (error) {
+      showMessage(error.message, true);
+    }
+  }
+
+  function openPGN(text) {
+    loadNumber++;
+    listGames([]);
+    showMessage('');
+    attempt(() => {
+      const games = ChessNotation.readPGN(text);
+      if (games.length === 0) throw new Error('Paste a game first, or open a PGN file.');
+      if (games.length === 1) {
+        openGame(games[0]);
+        return;
+      }
+      showMessage(games.length > MAX_LISTED
+        ? `Found ${games.length} games. The first ${MAX_LISTED} are listed.`
+        : `Found ${games.length} games. Choose one.`);
+      listGames(games.map((game) => ({
+        title: `${game.headers.White || 'White'} vs ${game.headers.Black || 'Black'}`,
+        details: [game.result, game.headers.Date, `${Math.ceil(game.sans.length / 2)} moves`].filter(Boolean).join(', '),
+        open: () => attempt(() => openGame(game)),
+      })));
+    });
+  }
+
+  function openGame(game, color = 'w') {
+    const played = ChessNotation.playOut(game);
+    if (played.moves.length === 0) throw new Error('This game has no moves to analyse.');
+    const { White = 'White', Black = 'Black', Date: date, Event: event } = game.headers;
+
+    tree = ChessAnalysis.createTree(played);
+    current = tree.main[0];
+    progress = null;
+    playerColor = color;
+    $('players').textContent = `${White} vs ${Black}`;
+    $('details').textContent = [game.result === '*' ? null : game.result, date, event]
+      .filter((part) => part && !part.startsWith('?')).join(', ');
+    showMessage('');
+    setView('review');
+    board.flipped = color === 'b';
+    analyseGame();
+    goTo(tree.main[0]);
+  }
+
+  $('pgn-form').addEventListener('submit', (event) => {
+    event.preventDefault();
+    openPGN($('pgn').value);
+  });
+  $('choose-file').addEventListener('click', () => $('file').click());
+  $('file').addEventListener('change', async () => {
+    const [file] = $('file').files;
+    if (!file) return;
+    const number = ++loadNumber;
+    try {
+      const text = await file.text();
+      if (number === loadNumber) openPGN(text);
+    } catch {
+      showMessage("That file couldn't be read.", true);
+    }
+    $('file').value = ''; // so the same file can be chosen again
+  });
+
+  $('chesscom-form').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const number = ++loadNumber;
+    listGames([]);
+    showMessage('Fetching games from Chess.com…');
+    try {
+      const games = await ChessCom.recentGames($('username').value);
+      if (number !== loadNumber) return;
+      showMessage('Choose a game.');
+      listGames(games.map((game) => ({
+        title: `${game.white} vs ${game.black}`,
+        details: [game.result, game.date.toLocaleDateString(), game.time].join(', '),
+        open: () => attempt(() => openGame(ChessNotation.readPGN(game.pgn)[0], game.color)),
+      })));
+    } catch (error) {
+      if (number === loadNumber) showMessage(error.message, true);
+    }
+  });
+
+  $('another').addEventListener('click', () => {
+    stopAnalysis();
+    if (engine) engine.cancel();
+    tree = ChessAnalysis.createTree(START);
+    current = tree.main[0];
+    setView('load');
+    render();
+    board.reset();
+  });
+
+  // ---- Asking Stockfish ----
+
+  const question = (node) => ({
+    position: ChessAnalysis.uciPosition(node), turn: node.position.turn, limit: LIMIT,
+  });
+
+  function showError(error) {
+    $('analysis-error').textContent = error.message;
+    $('analysis-error').hidden = false;
+  }
+
+  function stopAnalysis() {
+    if (job) job.cancel();
+    job = null;
+  }
+
+  async function analyseGame() {
+    stopAnalysis();
+    $('analysis-error').hidden = true;
+    const { main } = tree;
+    for (const node of main) node.result = ChessAnalysis.finalResult(node.position);
+    const waiting = main.filter((node) => !node.result);
+    let mine = null;
+    try {
+      mine = job = Stockfish.searchAll(waiting.map(question), (index, result) => {
+        waiting[index].result = waiting[index].result || result;
+        render();
+      });
+      await mine.finished;
+    } catch (error) {
+      if (job === mine) showError(error);
+    }
+    if (job !== mine) return; // another game was opened meanwhile
+    job = null;
+    render();
+  }
+
+  // Looks at the current position, and the one before it so the move can be rated.
+  async function analyseCurrent() {
+    const node = current;
+    for (const target of [node, node.parent]) {
+      if (!target || target.result) continue;
+      target.result = ChessAnalysis.finalResult(target.position);
+      if (target.result) continue;
+      if (target.inGame && job) continue; // already on its way
+      try {
+        engine = engine || Stockfish.createEngine();
+        const result = await engine.search({
+          ...question(target),
+          onProgress(partial) {
+            if (target !== current) return;
+            progress = partial;
+            renderPosition();
+          },
+        });
+        if (!result) return; // replaced by a newer question
+        target.result = target.result || result;
+      } catch (error) {
+        engine = null;
+        showError(error);
+        return;
+      }
+      if (node === current) render();
+    }
+  }
+
+  // ---- Moving through the game ----
+
+  function goTo(node) {
+    current = node;
+    progress = null;
+    if (engine) engine.cancel();
+    if (view === 'review') analyseCurrent();
+    board.reset();
+    render();
+  }
+
+  function step(where) {
+    if (view !== 'review') return;
+    const { main } = tree;
+    if (where === 'first') goTo(main[0]);
+    else if (where === 'last') goTo(main[main.length - 1]);
+    else if (where === 'back' && current.parent) goTo(current.parent);
+    else if (where === 'forward') {
+      const next = current.inGame ? main[main.indexOf(current) + 1] : current.children[0];
+      if (next) goTo(next);
+    }
+  }
+  for (const id of ['first', 'back', 'forward', 'last']) $(id).addEventListener('click', () => step(id));
+
+  document.addEventListener('keydown', (event) => {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.defaultPrevented) return;
+    if (event.target.closest('input, textarea, select, dialog')) return;
+    const where = { ArrowLeft: 'back', ArrowRight: 'forward', Home: 'first', End: 'last' }[event.key];
+    if (!where || view !== 'review') return;
+    event.preventDefault();
+    step(where);
+  });
+
+  $('flip').addEventListener('click', () => {
+    board.flipped = !board.flipped;
+    renderPosition();
+  });
+  $('cancel').addEventListener('click', () => {
+    stopAnalysis();
+    render();
+    analyseCurrent();
+  });
+  $('back-to-game').addEventListener('click', () => {
+    let node = current;
+    while (!node.inGame) node = node.parent;
+    goTo(node);
+  });
+
+  // ---- Drawing the analysis ----
+
+  function render() {
+    renderPosition();
+    if (view !== 'review') return;
+    renderProgress();
+    renderMoves();
+    renderSummary();
+    const { main } = tree;
+    let onGame = current;
+    while (!onGame.inGame) onGame = onGame.parent;
+    graph.show(main.map((node) => {
+      const review = ChessAnalysis.review(node);
+      return {
+        chance: node.result ? ChessAnalysis.winPercent(node.result.score) : null,
+        rating: review && review.rating,
+        label: node.parent ? moveLabel(node) : 'Start',
+      };
+    }), main.indexOf(onGame));
+  }
+
+  const moveLabel = (node) => `${ChessNotation.moveNumber(node.parent.position)} ${node.san}`;
+
+  function scoreText(score) {
+    if (score.mate === 0) return score.winner === 'w' ? '1-0' : '0-1';
+    if (score.mate) return `M${score.mate}`;
+    const pawns = (Math.abs(score.cp) / 100).toFixed(1);
+    if (pawns === '0.0') return pawns;
+    return (score.cp > 0 ? '+' : '\u2212') + pawns;
+  }
+
+  function describeScore(score) {
+    if (score.mate === 0) return `${COLORS[score.winner]} has won`;
+    if (score.mate) return `${COLORS[score.winner]} can force checkmate in ${score.mate}`;
+    return `Evaluation ${scoreText(score)}`;
+  }
+
+  // Writes a line of play with move numbers, such as "12. Nf3 Nc6 13. d4".
+  function writeLine(position, uciMoves) {
+    const sans = ChessAnalysis.lineToSan(position, uciMoves.slice(0, LINE_LENGTH));
+    let { fullmove, turn } = position;
+    return sans.map((san, i) => {
+      const number = turn === 'w' ? `${fullmove}. ` : i === 0 ? `${fullmove}... ` : '';
+      if (turn === 'b') fullmove++;
+      turn = ChessEngine.opposite(turn);
+      return number + san;
+    }).join(' ');
+  }
+
+  // The parts that change while Stockfish is thinking about the current position.
+  function renderPosition() {
+    const result = current.result || progress;
+    const chance = result ? ChessAnalysis.winPercent(result.score) : 50;
+    $('eval-bar').classList.toggle('flipped', board.flipped);
+    $('eval-fill').style.height = `${chance}%`;
+    $('eval-text').textContent = result ? scoreText(result.score) : '';
+    $('eval-text').className = chance >= 50 ? 'on-white' : 'on-black';
+    $('eval-bar').setAttribute('aria-label', result ? describeScore(result.score) : 'Not evaluated yet');
+    if (view !== 'review') {
+      if (view === 'load') board.setArrow(null);
+      return;
+    }
+
+    const best = result && result.best
+      ? ChessNotation.fromUci(result.best, ChessEngine.legalMoves(current.position)) : null;
+    board.setArrow(best);
+    renderVerdict(result);
+
+    $('side-line').hidden = current.inGame;
+    if (!current.inGame) {
+      const line = [];
+      for (let node = current; !node.inGame; node = node.parent) line.unshift(node);
+      $('side-moves').replaceChildren('Your line: ', ...line.flatMap((node, i) => {
+        const showNumber = i === 0 || node.parent.position.turn === 'w';
+        return [moveButton(node, showNumber ? moveLabel(node) : node.san), ' '];
+      }));
+    }
+    $('first').disabled = $('back').disabled = !current.parent;
+    $('last').disabled = current === tree.main[tree.main.length - 1];
+    $('forward').disabled = current.inGame ? $('last').disabled : current.children.length === 0;
+  }
+
+  function renderVerdict(result) {
+    const review = ChessAnalysis.review(current);
+    const parts = [];
+    if (!current.parent) {
+      parts.push('Starting position.');
+    } else if (!review) {
+      parts.push(`${moveLabel(current)}.`, job || engine ? 'Stockfish is thinking…' : '');
+    } else if (review.rating) {
+      parts.push(badge(review.rating), `${moveLabel(current)} is ${PHRASES[review.rating]}. ${review.bestSan} was best.`);
+    } else {
+      parts.push(`${moveLabel(current)} is ${review.isBest ? 'the best move' : 'a good move'}.`);
+    }
+    const verdict = parts.filter(Boolean).flatMap((part, i) => (i === 0 ? [part] : [' ', part]));
+    if (result && result.score.mate !== undefined) verdict.push(` ${describeScore(result.score)}.`);
+    $('verdict').replaceChildren(...verdict);
+
+    // After a poor move, show what would have been better; otherwise what comes next.
+    const { parent } = current;
+    if (review && review.rating) {
+      $('line').textContent = `Better: ${writeLine(parent.position, parent.result.line)}`;
+    } else if (result && result.line.length > 0) {
+      $('line').textContent = `Best play from here: ${writeLine(current.position, result.line)}`;
+    } else {
+      $('line').textContent = '';
+    }
+  }
+
+  function badge(rating) {
+    const el = element('span', `badge ${rating}`, SYMBOLS[rating]);
+    el.title = rating;
+    return el;
+  }
+
+  function moveButton(node, text) {
+    const button = element('button', 'move', text);
+    button.type = 'button';
+    if (node === current) button.setAttribute('aria-current', 'true');
+    button.addEventListener('click', () => goTo(node));
+    return button;
+  }
+
+  function renderProgress() {
+    const total = tree.main.length;
+    const done = tree.main.filter((node) => node.result).length;
+    $('progress-row').hidden = job === null;
+    $('progress').max = total;
+    $('progress').value = done;
+    $('progress-text').textContent = `${done} of ${total} positions`;
+  }
+
+  let shownMove = null;
+  function renderMoves() {
+    const rows = [];
+    for (const node of tree.main.slice(1)) {
+      const { turn, fullmove } = node.parent.position;
+      if (turn === 'w' || rows.length === 0) {
+        const row = document.createElement('li');
+        row.append(element('span', 'number', `${fullmove}.`));
+        if (turn === 'b') row.append(element('span', 'gap', '…'));
+        rows.push(row);
+      }
+      const review = ChessAnalysis.review(node);
+      const button = moveButton(node, node.san);
+      if (review && review.rating) button.append(' ', badge(review.rating));
+      rows[rows.length - 1].append(button);
+    }
+    const list = $('moves');
+    const { scrollTop } = list;
+    list.replaceChildren(...rows);
+    list.scrollTop = scrollTop;
+    // Follow the current move, but only when it changes.
+    if (shownMove === current) return;
+    shownMove = current;
+    const marked = list.querySelector('[aria-current]');
+    if (!marked) {
+      if (!current.parent) list.scrollTop = 0;
+      return;
+    }
+    const box = marked.getBoundingClientRect();
+    const frame = list.getBoundingClientRect();
+    if (box.top < frame.top || box.bottom > frame.bottom) {
+      list.scrollTop += box.top - frame.top - (frame.height - box.height) / 2;
+    }
+  }
+
+  function renderSummary() {
+    const { main } = tree;
+    const complete = main.every((node) => node.result);
+    const accuracy = complete
+      ? ChessAnalysis.gameAccuracy(main.map((node) => node.result.score), main[0].position.turn)
+      : { w: null, b: null };
+    const count = (rating, color) => main.filter((node) => {
+      const review = ChessAnalysis.review(node);
+      return review && review.rating === rating && node.parent.position.turn === color;
+    }).length;
+    const percent = (value) => (value === null ? '–' : `${value.toFixed(1)}%`);
+    $('summary').tBodies[0].replaceChildren(...['w', 'b'].map((color) => {
+      const row = document.createElement('tr');
+      const heading = element('th', '', COLORS[color]);
+      heading.scope = 'row';
+      row.append(heading, element('td', '', percent(accuracy[color])),
+        ...Object.keys(SYMBOLS).map((rating) => element('td', '', count(rating, color))));
+      return row;
+    }));
+
+    $('practise').disabled = job !== null || ChessAnalysis.mistakes(tree, ['w', 'b']).length === 0;
+    $('practise').textContent = complete && $('practise').disabled ? 'No mistakes to practise' : 'Practise mistakes';
+  }
+
+  // ---- Practising mistakes ----
+
+  $('practise').addEventListener('click', () => {
+    const has = (color) => ChessAnalysis.mistakes(tree, [color]).length > 0;
+    $('practice-color').value = has(playerColor) ? playerColor : ChessEngine.opposite(playerColor);
+    startPractice();
+  });
+  $('practice-color').addEventListener('change', startPractice);
+
+  function startPractice() {
+    setView('practice');
+    practice = {
+      nodes: ChessAnalysis.mistakes(tree, [...$('practice-color').value]),
+      index: 0, solved: 0, state: 'guess', helped: false,
+    };
+    showPractice();
+  }
+
+  // Shows the position before the current mistake, or the final score.
+  function showPractice() {
+    if (engine) engine.cancel();
+    const { nodes, index } = practice;
+    const node = nodes[index];
+    practice.helped = false;
+    if (!node) {
+      practice.state = 'finished';
+      $('practice-count').textContent = '';
+      $('practice-prompt').textContent = nodes.length === 0
+        ? 'There are no mistakes to practise for this choice.'
+        : `Finished. You found ${practice.solved} of ${nodes.length} without help.`;
+      renderPractice('');
+      return;
+    }
+    practice.state = 'guess';
+    current = node.parent;
+    board.setArrow(null);
+    board.flipped = current.position.turn === 'b';
+    $('practice-count').textContent = `Position ${index + 1} of ${nodes.length}`;
+    $('practice-prompt').textContent =
+      `${COLORS[current.position.turn]} played ${moveLabel(node)}, ${PHRASES[ChessAnalysis.review(node).rating]}. Find a better move.`;
+    renderPractice('');
+  }
+
+  function renderPractice(feedback) {
+    const { state, index, nodes } = practice;
+    $('practice-feedback').textContent = feedback;
+    $('hint').disabled = $('answer').disabled = state !== 'guess';
+    $('next').hidden = state === 'finished';
+    $('next').textContent = state !== 'solved' ? 'Skip' : index + 1 < nodes.length ? 'Next' : 'Finish';
+    board.reset();
+  }
+
+  async function guess(move) {
+    const session = practice;
+    const { nodes, index } = session;
+    const before = nodes[index].parent;
+    const uci = ChessNotation.toUci(move);
+    if (uci === ChessNotation.toUci(nodes[index].move)) {
+      renderPractice(`${nodes[index].san} was the move played in the game. Try another.`);
+      return;
+    }
+    const tried = tree.add(before, move);
+    current = tried;
+    session.state = 'checking';
+    renderPractice(uci === before.result.best ? '' : `Checking ${tried.san}…`);
+
+    let rating = null;
+    if (uci !== before.result.best) {
+      try {
+        if (!tried.result) tried.result = ChessAnalysis.finalResult(tried.position);
+        if (!tried.result) {
+          engine = engine || Stockfish.createEngine();
+          const result = await engine.search(question(tried));
+          // Null, or a different session or position, means the user has moved on.
+          if (!result || practice !== session || session.index !== index) return;
+          tried.result = result;
+        }
+      } catch (error) {
+        engine = null;
+        if (practice !== session || session.index !== index) return;
+        session.state = 'guess';
+        current = before;
+        renderPractice(error.message);
+        return;
+      }
+      rating = ChessAnalysis.rate(before.result.score, tried.result.score, before.position.turn);
+    }
+
+    if (rating) {
+      session.state = 'guess';
+      current = before;
+      renderPractice(`${tried.san} is ${PHRASES[rating]} too. Try again.`);
+      return;
+    }
+    if (!session.helped) session.solved++;
+    session.state = 'solved';
+    const best = ChessAnalysis.lineToSan(before.position, [before.result.best])[0];
+    renderPractice(tried.san === best
+      ? `Correct. ${tried.san} is the best move.`
+      : `Good move. ${tried.san} works, and Stockfish's choice was ${best}.`);
+  }
+
+  $('hint').addEventListener('click', () => {
+    const { parent } = practice.nodes[practice.index];
+    const best = ChessNotation.fromUci(parent.result.best, ChessEngine.legalMoves(parent.position));
+    practice.helped = true;
+    renderPractice(`Try moving the ${NAMES[best.piece.type]} on ${ChessEngine.squareName(best.from)}.`);
+  });
+  $('answer').addEventListener('click', () => {
+    const { parent } = practice.nodes[practice.index];
+    practice.helped = true;
+    practice.state = 'solved';
+    renderPractice(`Best was ${writeLine(parent.position, parent.result.line)}`);
+    board.setArrow(ChessNotation.fromUci(parent.result.best, ChessEngine.legalMoves(parent.position)));
+  });
+  $('next').addEventListener('click', () => {
+    practice.index++;
+    showPractice();
+  });
+  $('stop-practice').addEventListener('click', () => {
+    const node = practice.nodes[Math.min(practice.index, practice.nodes.length - 1)] || tree.main[0];
+    practice = null;
+    setView('review');
+    goTo(node);
+  });
+
+  // ---- Starting up ----
+
+  setView('load');
+  render();
+  board.render();
+  // A game handed over from the play page.
+  try {
+    const handed = sessionStorage.getItem('chess-analyse');
+    sessionStorage.removeItem('chess-analyse');
+    if (handed) openPGN(handed);
+  } catch {
+    // Storage is blocked, so nothing could have been handed over.
+  }
+})();

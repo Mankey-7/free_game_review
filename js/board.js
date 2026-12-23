@@ -1,0 +1,318 @@
+/*
+ * ChessBoard: draws a position and lets someone move the pieces by clicking,
+ * dragging or using the keyboard. It is shared by the analysis and play pages.
+ */
+const ChessBoard = (() => {
+  'use strict';
+
+  const DRAG_DISTANCE = 5; // pixels the pointer must travel before a press becomes a drag
+  const NAMES = { k: 'king', q: 'queen', r: 'rook', b: 'bishop', n: 'knight', p: 'pawn' };
+  const COLORS = { w: 'White', b: 'Black' };
+  // U+FE0E asks for a text symbol, so pawns aren't shown as emoji.
+  const GLYPHS = {
+    k: '\u265A\uFE0E', q: '\u265B\uFE0E', r: '\u265C\uFE0E',
+    b: '\u265D\uFE0E', n: '\u265E\uFE0E', p: '\u265F\uFE0E',
+  };
+
+  function pieceElement({ color, type }) {
+    const el = document.createElement('span');
+    el.className = `piece ${color}`;
+    el.textContent = GLYPHS[type];
+    el.setAttribute('aria-hidden', 'true');
+    return el;
+  }
+
+  // Closes a dialog, with no value, when someone clicks outside it.
+  function closeOnOutsideClick(dialog) {
+    dialog.addEventListener('click', (event) => {
+      if (event.target !== dialog) return;
+      const box = dialog.getBoundingClientRect();
+      const inside = event.clientX >= box.left && event.clientX <= box.right &&
+        event.clientY >= box.top && event.clientY <= box.bottom;
+      if (!inside) dialog.close('');
+    });
+  }
+
+  /*
+   * getView() returns what to show: { position, lastMove }.
+   * movesFrom(square) returns the moves that may be made from a square now.
+   * onMove(move) is called with the chosen move.
+   */
+  function create(boardEl, { getView, movesFrom, onMove }) {
+    let flipped = false;
+    let selected = null; // square number, or null
+    let focusIndex = 60; // place on screen, 0-63, that the Tab key lands on
+    let usingKeyboard = true;
+    let drag = null;
+    let ignoreClick = false;
+    let pendingPromotion = null;
+    let arrow = null;
+
+    // Converts between a place on screen and a square; it works in both directions.
+    const orient = (n) => (flipped ? 63 - n : n);
+
+    boardEl.classList.add('board');
+    boardEl.setAttribute('role', 'group');
+    boardEl.setAttribute('aria-label',
+      'Chess board. Use the arrow keys to move between squares and Enter to choose one.');
+
+    // ---- Drawing ----
+
+    const squareEls = Array.from({ length: 64 }, () => {
+      const el = document.createElement('button');
+      el.type = 'button';
+      boardEl.append(el);
+      return el;
+    });
+
+    const svg = (name, attributes) => {
+      const el = document.createElementNS('http://www.w3.org/2000/svg', name);
+      for (const key of Object.keys(attributes)) el.setAttribute(key, attributes[key]);
+      return el;
+    };
+    const arrowLayer = svg('svg', { class: 'arrows', viewBox: '0 0 8 8', 'aria-hidden': 'true' });
+    boardEl.append(arrowLayer);
+
+    function render() {
+      const { position, lastMove } = getView();
+      const targets = new Set(selected === null ? [] : movesFrom(selected).map((m) => m.to));
+      const checked = ChessEngine.inCheck(position)
+        ? ChessEngine.kingSquare(position.board, position.turn) : null;
+
+      squareEls.forEach((el, index) => {
+        const sq = orient(index);
+        const piece = position.board[sq];
+        const name = ChessEngine.squareName(sq);
+        const isTarget = targets.has(sq);
+
+        const classes = {
+          light: (sq + Math.floor(sq / 8)) % 2 === 0,
+          dark: (sq + Math.floor(sq / 8)) % 2 === 1,
+          occupied: piece !== null,
+          movable: movesFrom(sq).length > 0,
+          selected: sq === selected,
+          target: isTarget,
+          last: lastMove !== null && (sq === lastMove.from || sq === lastMove.to),
+          check: sq === checked,
+          dragging: drag !== null && drag.ghost !== null && sq === drag.from,
+        };
+        el.className = ['square', ...Object.keys(classes).filter((c) => classes[c])].join(' ');
+        el.tabIndex = index === focusIndex ? 0 : -1;
+        el.setAttribute('aria-label', [
+          name,
+          piece && `${COLORS[piece.color].toLowerCase()} ${NAMES[piece.type]}`,
+          sq === selected && 'selected',
+          isTarget && (piece ? 'can capture' : 'can move here'),
+          sq === checked && 'in check',
+        ].filter(Boolean).join(', '));
+
+        el.replaceChildren();
+        if (index % 8 === 0) el.append(coordinate('rank', name[1]));
+        if (index >= 56) el.append(coordinate('file', name[0]));
+        if (piece) el.append(pieceElement(piece));
+      });
+      renderArrow();
+    }
+
+    function coordinate(kind, text) {
+      const el = document.createElement('span');
+      el.className = `coord ${kind}`;
+      el.textContent = text;
+      el.setAttribute('aria-hidden', 'true');
+      return el;
+    }
+
+    function renderArrow() {
+      arrowLayer.replaceChildren();
+      if (!arrow) return;
+      const center = (sq) => ({ x: (orient(sq) % 8) + 0.5, y: Math.floor(orient(sq) / 8) + 0.5 });
+      const from = center(arrow.from);
+      const to = center(arrow.to);
+      const length = Math.hypot(to.x - from.x, to.y - from.y);
+      const x = (to.x - from.x) / length;
+      const y = (to.y - from.y) / length;
+      const neck = { x: to.x - x * 0.38, y: to.y - y * 0.38 };
+      arrowLayer.append(
+        svg('line', { x1: from.x + x * 0.3, y1: from.y + y * 0.3, x2: neck.x, y2: neck.y }),
+        svg('polygon', {
+          points: [
+            [to.x, to.y],
+            [neck.x - y * 0.22, neck.y + x * 0.22],
+            [neck.x + y * 0.22, neck.y - x * 0.22],
+          ].map((point) => point.join(',')).join(' '),
+        }),
+      );
+    }
+
+    // ---- Making moves ----
+
+    function select(sq) {
+      selected = sq !== null && movesFrom(sq).length > 0 ? sq : null;
+      render();
+    }
+
+    // Returns true if the move is allowed, even if it still needs a promotion choice.
+    function attemptMove(from, to) {
+      const options = movesFrom(from).filter((m) => m.to === to);
+      if (options.length === 0) return false;
+      if (options[0].promotion) {
+        askPromotion(options);
+      } else {
+        selected = null;
+        onMove(options[0]);
+      }
+      return true;
+    }
+
+    const promotionDialog = document.createElement('dialog');
+    promotionDialog.id = 'promotion';
+    promotionDialog.setAttribute('aria-labelledby', 'promotion-title');
+    const promotionForm = document.createElement('form');
+    promotionForm.method = 'dialog';
+    const promotionTitle = document.createElement('h2');
+    promotionTitle.id = 'promotion-title';
+    promotionTitle.textContent = 'Promote pawn to';
+    const promotionChoices = document.createElement('div');
+    promotionChoices.id = 'promotion-choices';
+    promotionForm.append(promotionTitle, promotionChoices);
+    promotionDialog.append(promotionForm);
+    document.body.append(promotionDialog);
+    closeOnOutsideClick(promotionDialog);
+
+    function askPromotion(options) {
+      pendingPromotion = options;
+      promotionChoices.replaceChildren(...options.map(({ piece, promotion }) => {
+        const button = document.createElement('button');
+        button.value = promotion;
+        button.setAttribute('aria-label', NAMES[promotion]);
+        button.title = NAMES[promotion];
+        button.append(pieceElement({ color: piece.color, type: promotion }));
+        return button;
+      }));
+      promotionDialog.returnValue = '';
+      promotionDialog.showModal();
+    }
+
+    // Escape or a click outside closes the dialog with no value, cancelling the move.
+    promotionDialog.addEventListener('close', () => {
+      const move = pendingPromotion.find((m) => m.promotion === promotionDialog.returnValue);
+      selected = null;
+      if (move) onMove(move);
+      else render();
+    });
+
+    // ---- Clicking and keyboard ----
+
+    boardEl.addEventListener('click', (event) => {
+      if (ignoreClick) return;
+      const index = squareEls.indexOf(event.target.closest('.square'));
+      if (index === -1) return;
+      focusIndex = index;
+      const sq = orient(index);
+      if (sq === selected) select(null);
+      else if (selected === null || !attemptMove(selected, sq)) select(sq);
+    });
+
+    // After a mouse click, the arrow keys are left free for the page to use.
+    boardEl.addEventListener('pointerdown', () => { usingKeyboard = false; });
+    document.addEventListener('keydown', (event) => {
+      if (event.key === 'Tab') usingKeyboard = true;
+    });
+
+    boardEl.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') {
+        select(null);
+        return;
+      }
+      const step = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key];
+      if (!step || !usingKeyboard) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const col = (focusIndex % 8) + step[0];
+      const row = Math.floor(focusIndex / 8) + step[1];
+      if (col < 0 || col > 7 || row < 0 || row > 7) return;
+      squareEls[focusIndex].tabIndex = -1;
+      focusIndex = row * 8 + col;
+      squareEls[focusIndex].tabIndex = 0;
+      squareEls[focusIndex].focus();
+    });
+
+    // ---- Dragging ----
+
+    function squareAt(event) {
+      const el = document.elementFromPoint(event.clientX, event.clientY);
+      const index = squareEls.indexOf(el && el.closest('.square'));
+      return index === -1 ? null : orient(index);
+    }
+
+    boardEl.addEventListener('pointerdown', (event) => {
+      if (event.button !== 0 || drag) return;
+      const sq = squareAt(event);
+      if (sq === null || movesFrom(sq).length === 0) return;
+      drag = { id: event.pointerId, from: sq, x: event.clientX, y: event.clientY, ghost: null };
+    });
+
+    window.addEventListener('pointermove', (event) => {
+      if (!drag || event.pointerId !== drag.id) return;
+      if (!drag.ghost) {
+        const distance = Math.hypot(event.clientX - drag.x, event.clientY - drag.y);
+        if (distance < DRAG_DISTANCE) return;
+        startDrag();
+      }
+      drag.ghost.style.left = `${event.clientX}px`;
+      drag.ghost.style.top = `${event.clientY}px`;
+      const over = squareAt(event);
+      squareEls.forEach((el, index) => el.classList.toggle('hover', orient(index) === over));
+    });
+
+    function startDrag() {
+      const origin = squareEls[orient(drag.from)];
+      drag.ghost = pieceElement(getView().position.board[drag.from]);
+      drag.ghost.classList.add('ghost');
+      drag.ghost.style.fontSize = getComputedStyle(origin.querySelector('.piece')).fontSize;
+      document.body.append(drag.ghost);
+      select(drag.from);
+    }
+
+    function endDrag(event, drop) {
+      if (!drag || event.pointerId !== drag.id) return;
+      const { from, ghost } = drag;
+      drag = null;
+      if (!ghost) return; // A plain click; the click handler deals with it.
+      ghost.remove();
+      // The browser may send a click straight after the drop.
+      ignoreClick = true;
+      setTimeout(() => { ignoreClick = false; }, 0);
+
+      const to = drop ? squareAt(event) : null;
+      if (to === null || !attemptMove(from, to)) select(null);
+    }
+    window.addEventListener('pointerup', (event) => endDrag(event, true));
+    window.addEventListener('pointercancel', (event) => endDrag(event, false));
+
+    // Forgets any half-made move, because the position has changed.
+    function reset() {
+      if (drag && drag.ghost) drag.ghost.remove();
+      drag = null;
+      selected = null;
+      render();
+    }
+
+    return {
+      render,
+      reset,
+      get flipped() { return flipped; },
+      set flipped(value) {
+        flipped = value;
+        reset();
+      },
+      // Points from one square to another; null removes the arrow.
+      setArrow(move) {
+        arrow = move;
+        renderArrow();
+      },
+    };
+  }
+
+  return { create, pieceElement, closeOnOutsideClick, NAMES, COLORS };
+})();

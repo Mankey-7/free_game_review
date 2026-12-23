@@ -3,56 +3,145 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Chess</title>
+  <meta name="description" content="Free chess game analysis with Stockfish, running in your browser.">
+  <title>Chess analysis</title>
   <link rel="stylesheet" href="style.css">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='6' fill='%231f6f78'/><path d='M9 26h14v-3h-2l-1-6h2v-3h-2l-1-3a4 4 0 1 0-6 0l-1 3h-2v3h2l-1 6H9z' fill='white'/></svg>">
 </head>
 <body>
-  <main>
-    <div id="board" role="group" aria-label="Chess board. Use the arrow keys to move between squares and Enter to choose one."></div>
+  <nav class="site" aria-label="Pages">
+    <a href="index.html" aria-current="page">Analyse</a>
+    <a href="play.html">Play</a>
+  </nav>
 
-    <section class="panel" aria-label="Game">
-      <h1 id="status" role="status"></h1>
+  <main class="analysis">
+    <div class="board-area">
+      <div class="board-row">
+        <div id="eval-bar" role="img"><div id="eval-fill"></div><span id="eval-text"></span></div>
+        <div id="board"></div>
+      </div>
+      <div class="actions steps">
+        <button type="button" id="first" aria-label="First move">⏮︎</button>
+        <button type="button" id="back" aria-label="Previous move">◀︎</button>
+        <button type="button" id="forward" aria-label="Next move">▶︎</button>
+        <button type="button" id="last" aria-label="Last move">⏭︎</button>
+        <button type="button" id="flip">Flip board</button>
+      </div>
+    </div>
 
-      <dl class="captures">
-        <dt>White has taken</dt>
-        <dd id="captured-w"></dd>
-        <dt>Black has taken</dt>
-        <dd id="captured-b"></dd>
-      </dl>
+    <section id="load-view" class="panel" aria-label="Choose a game">
+      <h1>Analyse a game</h1>
 
-      <ol id="moves" aria-label="Moves" tabindex="0"></ol>
+      <form id="chesscom-form">
+        <label class="field" for="username">Chess.com username</label>
+        <div class="row">
+          <input id="username" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required>
+          <button type="submit">Find games</button>
+        </div>
+      </form>
+
+      <form id="pgn-form">
+        <label class="field" for="pgn">Or paste a game in PGN format</label>
+        <textarea id="pgn" rows="7" spellcheck="false" placeholder="1. e4 e5 2. Nf3 Nc6 ..."></textarea>
+        <div class="row">
+          <button type="submit" class="primary">Analyse</button>
+          <button type="button" id="choose-file">Open a PGN file</button>
+          <input type="file" id="file" accept=".pgn,.txt" hidden>
+        </div>
+      </form>
+
+      <p id="load-message" role="status"></p>
+      <ul id="games" aria-label="Games"></ul>
+    </section>
+
+    <section id="review-view" class="panel" aria-label="Analysis" hidden>
+      <header>
+        <h1 id="players"></h1>
+        <p id="details" class="muted"></p>
+      </header>
+
+      <div id="progress-row" class="row">
+        <progress id="progress" aria-label="Analysis progress"></progress>
+        <span id="progress-text"></span>
+        <button type="button" id="cancel">Cancel</button>
+      </div>
+      <p id="analysis-error" class="error" role="alert" hidden></p>
+
+      <figure id="graph">
+        <figcaption>
+          White's chance of winning
+          <span class="legend"><span class="mark mistake"></span>Mistake <span class="mark blunder"></span>Blunder</span>
+        </figcaption>
+        <div id="plot"></div>
+      </figure>
+
+      <div id="comment" aria-live="polite">
+        <p id="verdict"></p>
+        <p id="line" class="muted"></p>
+        <div id="side-line" hidden>
+          <span id="side-moves"></span>
+          <button type="button" id="back-to-game">Back to game</button>
+        </div>
+      </div>
+
+      <ol id="moves" aria-label="Moves"></ol>
+
+      <table id="summary">
+        <thead>
+          <tr>
+            <td></td>
+            <th scope="col">Accuracy</th>
+            <th scope="col"><abbr class="badge inaccuracy" title="Inaccuracies">?!</abbr></th>
+            <th scope="col"><abbr class="badge mistake" title="Mistakes">?</abbr></th>
+            <th scope="col"><abbr class="badge blunder" title="Blunders">??</abbr></th>
+          </tr>
+        </thead>
+        <tbody></tbody>
+      </table>
 
       <div class="actions">
-        <button type="button" id="undo">Undo</button>
-        <button type="button" id="flip">Flip board</button>
-        <button type="button" id="new-game">New game</button>
-        <button type="button" id="opponent"></button>
+        <button type="button" id="practise" class="primary">Practise mistakes</button>
+        <button type="button" id="another">Analyse another game</button>
+      </div>
+    </section>
+
+    <section id="practice-view" class="panel" aria-label="Practise mistakes" hidden>
+      <h1>Practise mistakes</h1>
+      <label class="field">Mistakes by
+        <select id="practice-color">
+          <option value="w">White</option>
+          <option value="b">Black</option>
+          <option value="wb">Both players</option>
+        </select>
+      </label>
+      <p id="practice-count" class="muted"></p>
+      <div aria-live="polite">
+        <p id="practice-prompt"></p>
+        <p id="practice-feedback"></p>
+      </div>
+      <div class="actions">
+        <button type="button" id="hint">Hint</button>
+        <button type="button" id="answer">Show answer</button>
+        <button type="button" id="next" class="primary">Next</button>
+        <button type="button" id="stop-practice">Back to analysis</button>
       </div>
     </section>
   </main>
 
-  <dialog id="promotion" aria-labelledby="promotion-title">
-    <form method="dialog">
-      <h2 id="promotion-title">Promote pawn to</h2>
-      <div id="promotion-choices"></div>
-    </form>
-  </dialog>
-
-  <dialog id="confirm-new" aria-labelledby="confirm-title">
-    <form method="dialog">
-      <h2 id="confirm-title">Start a new game?</h2>
-      <p>The current game will be lost.</p>
-      <div class="actions">
-        <button value="">Keep playing</button>
-        <button value="new" class="primary">New game</button>
-      </div>
-    </form>
-  </dialog>
+  <footer>
+    Analysis by <a href="https://stockfishchess.org">Stockfish</a>, using
+    <a href="https://github.com/nmrugg/stockfish.js/tree/v19.0.1">Stockfish.js 19.0.1</a>
+    (<a href="vendor/stockfish/Copying.txt">GPL-3.0 licence</a>).
+    Ratings use <a href="https://lichess.org/page/accuracy">Lichess's formulas</a>.
+  </footer>
 
   <script src="js/engine.js"></script>
   <script src="js/notation.js"></script>
-  <script src="js/game.js"></script>
-  <script src="js/ai.js"></script>
-  <script src="js/ui.js"></script>
+  <script src="js/analysis.js"></script>
+  <script src="js/stockfish.js"></script>
+  <script src="js/chesscom.js"></script>
+  <script src="js/board.js"></script>
+  <script src="js/graph.js"></script>
+  <script src="js/analysis-ui.js"></script>
 </body>
 </html>

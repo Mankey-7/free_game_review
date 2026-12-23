@@ -15,6 +15,11 @@
   --last-move: #e9d27c;
   --check: #dc5147;
   --marker: rgb(16 40 50 / 45%);
+
+  /* Move ratings, always shown with a symbol as well. */
+  --inaccuracy: #fbb315;
+  --mistake: #f18a59;
+  --blunder: #dc3c3d;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -27,9 +32,11 @@
     --accent: #6fc0c8;
     --on-accent: #10242a;
   }
+  .error { color: #ff9a92 !important; }
 }
 
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 
 body {
   margin: 0;
@@ -38,20 +45,35 @@ body {
   font: 1rem/1.5 "Segoe UI", system-ui, sans-serif;
 }
 
+a { color: var(--accent); }
+
+.site {
+  display: flex;
+  gap: 1.25rem;
+  height: 3rem;
+  align-items: center;
+  padding: 0 1.5rem;
+  border-bottom: 1px solid var(--line);
+}
+.site a { color: var(--muted); text-decoration: none; }
+.site a:hover { color: var(--text); }
+.site a[aria-current] { color: var(--text); font-weight: 600; }
+
 main {
-  --board-size: min(100vh - 3rem, 100vw - 22rem, 52rem);
+  --board-size: min(100vh - 6rem, 100vw - 22rem, 52rem);
   display: grid;
   grid-template-columns: var(--board-size) 17rem;
   gap: 2rem;
   justify-content: center;
   align-content: center;
-  min-height: 100vh;
+  min-height: calc(100vh - 3rem);
   padding: 1.5rem;
 }
 
 /* ---- Board ---- */
 
 #board {
+  position: relative;
   display: grid;
   grid-template: repeat(8, minmax(0, 1fr)) / repeat(8, minmax(0, 1fr));
   width: var(--board-size);
@@ -136,6 +158,18 @@ main {
   transform: translate(-50%, -50%);
 }
 
+.arrows {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  fill: rgb(18 120 84 / 80%);
+  stroke: rgb(18 120 84 / 80%);
+}
+.arrows line { stroke-width: 0.16; }
+.arrows polygon { stroke: none; }
+
 /* ---- Side panel ---- */
 
 .panel {
@@ -177,7 +211,10 @@ h2 { margin: 0 0 0.75rem; font-size: 1.15rem; }
 #moves .current { font-weight: 700; }
 
 .actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
-.actions button {
+button.move, button.game { border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+
+.actions button,
+.row button {
   flex: 1 1 auto;
   padding: 0.5rem 0.75rem;
   border: 1px solid var(--line);
@@ -188,16 +225,151 @@ h2 { margin: 0 0 0.75rem; font-size: 1.15rem; }
   white-space: nowrap;
   cursor: pointer;
 }
-.actions button:hover:not(:disabled) { border-color: var(--accent); }
+.actions button:hover:not(:disabled),
+.row button:hover:not(:disabled) { border-color: var(--accent); }
 .actions button:disabled { opacity: 0.5; cursor: default; }
-.actions button.primary {
+.actions button.primary,
+.row button.primary {
   background: var(--accent);
   border-color: var(--accent);
   color: var(--on-accent);
 }
 .actions button:focus-visible,
+.row button:focus-visible,
+.move:focus-visible,
+.game:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible,
 #moves:focus-visible,
 #promotion button:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+
+.muted { color: var(--muted); }
+.error { color: #b3261e; }
+.field { display: block; font-size: 0.9375rem; }
+.panel p { margin: 0; }
+
+input, textarea, select {
+  padding: 0.45rem 0.6rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+}
+
+/* ---- Analysis page ---- */
+
+main.analysis {
+  --board-size: min(100vh - 9.5rem, 100vw - 30rem, 46rem);
+  grid-template-columns: auto 24rem;
+}
+.board-area { align-self: center; }
+.board-row { display: flex; gap: 0.5rem; }
+.steps { margin-top: 0.75rem; padding-left: 2rem; }
+.steps.practising button:not(#flip) { visibility: hidden; }
+
+#eval-bar {
+  position: relative;
+  flex: none;
+  width: 1.5rem;
+  overflow: hidden;
+  border-radius: 4px;
+  background: #1b2a31;
+  outline: 1px solid var(--line);
+}
+#eval-bar.concealed { visibility: hidden; }
+#eval-fill { position: absolute; bottom: 0; width: 100%; height: 50%; background: #ffffff; }
+#eval-bar.flipped { transform: rotate(180deg); }
+#eval-text {
+  position: absolute;
+  width: 100%;
+  font-size: 0.625rem;
+  font-weight: 600;
+  text-align: center;
+}
+#eval-text.on-white { bottom: 3px; color: #1b2a31; }
+#eval-text.on-black { top: 3px; color: #ffffff; }
+#eval-bar.flipped #eval-text { transform: rotate(180deg); }
+@media (prefers-reduced-motion: no-preference) {
+  #eval-fill { transition: height 0.25s; }
+}
+
+.analysis .panel { height: calc(var(--board-size) + 3.25rem); gap: 0.75rem; }
+.panel form { margin: 0 0 0.75rem; }
+.panel textarea { display: block; width: 100%; margin: 0.25rem 0 0.5rem; resize: vertical; font-size: 0.875rem; }
+.row { display: flex; gap: 0.5rem; align-items: center; }
+.row input { flex: 1; min-width: 0; }
+.row button { flex: none; }
+.row progress { flex: 1; min-width: 0; accent-color: var(--accent); }
+#progress-text { font-size: 0.875rem; font-variant-numeric: tabular-nums; }
+
+#games { flex: 1; min-height: 0; margin: 0; padding: 0; overflow-y: auto; list-style: none; }
+.game { display: flex; flex-direction: column; width: 100%; padding: 0.45rem 0.6rem; border-radius: 6px; }
+.game .muted { font-size: 0.875rem; }
+.game:hover, .move:hover { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+
+#players { font-size: 1.25rem; overflow-wrap: anywhere; }
+#details { font-size: 0.875rem; }
+
+#graph { margin: 0; }
+#graph figcaption { display: flex; justify-content: space-between; font-size: 0.8125rem; color: var(--muted); }
+#plot { position: relative; height: 120px; cursor: pointer; }
+#plot svg { display: block; border-radius: 4px; background: var(--surface); }
+#plot .middle { stroke: var(--line); }
+#plot .area { fill: var(--accent); opacity: 0.12; }
+#plot .line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; }
+#plot .current { stroke: var(--text); stroke-width: 1.5; }
+#plot .hover { stroke: var(--muted); }
+#plot circle, #plot path { stroke: var(--surface); stroke-width: 2; }
+#plot .mistake { fill: var(--mistake); }
+#plot .blunder { fill: var(--blunder); }
+.mark { display: inline-block; width: 0.6rem; height: 0.6rem; margin: 0 0.2rem 0 0.5rem; }
+.mark.mistake { border-radius: 50%; background: var(--mistake); }
+.mark.blunder { background: var(--blunder); transform: rotate(45deg) scale(0.85); }
+.tooltip {
+  position: absolute;
+  bottom: calc(100% + 4px);
+  transform: translateX(-50%);
+  padding: 0.2rem 0.5rem;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--surface);
+  font-size: 0.8125rem;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* Tall enough that the panel doesn't jump as the text changes. */
+#comment { min-height: 5rem; }
+#line { font-size: 0.875rem; }
+#side-line { margin-top: 0.25rem; }
+#back-to-game { border: 0; padding: 0; background: none; color: var(--accent); font: inherit; text-decoration: underline; cursor: pointer; }
+
+.badge {
+  display: inline-block;
+  min-width: 1.5rem;
+  padding: 0 0.25rem;
+  border-radius: 4px;
+  font-size: 0.8125rem;
+  font-weight: 700;
+  text-align: center;
+  text-decoration: none;
+}
+.badge.inaccuracy { background: var(--inaccuracy); color: #0b0b0b; }
+.badge.mistake { background: var(--mistake); color: #0b0b0b; }
+.badge.blunder { background: var(--blunder); color: #ffffff; }
+
+.analysis #moves { min-height: 5rem; }
+.move { padding: 0.1rem 0.35rem; border-radius: 4px; }
+.move[aria-current] { background: var(--accent); color: var(--on-accent); }
+
+#summary { border-collapse: collapse; font-size: 0.9375rem; }
+#summary th, #summary td { padding: 0.1rem 0.5rem; text-align: right; font-variant-numeric: tabular-nums; }
+#summary tbody th { padding-left: 0; font-weight: 400; text-align: left; }
+#practice-feedback { min-height: 4.5rem; margin-top: 0.75rem; font-weight: 600; }
+
+footer { padding: 0 1.5rem 1rem; color: var(--muted); font-size: 0.8125rem; text-align: center; }
 
 /* ---- Dialogs ---- */
 
@@ -235,6 +407,13 @@ dialog p { margin: 0 0 1rem; }
     align-content: start;
     padding: 0.75rem;
   }
-  .panel { height: auto; }
+  .panel, .analysis .panel { height: auto; }
   #moves { flex: none; height: 12rem; }
+  #games { max-height: 24rem; }
+
+  main.analysis {
+    --board-size: calc(100vw - 3.5rem);
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .steps { padding-left: 0; }
 }

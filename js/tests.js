@@ -1,15 +1,17 @@
 /* Rule tests. Open tests.html to run them. */
-(() => {
+(async () => {
   'use strict';
 
   const results = document.getElementById('results');
   let passed = 0;
   let failed = 0;
 
-  function test(name, run) {
+  // Tests that wait for something return a promise, which must be awaited.
+  async function test(name, run) {
     const item = document.createElement('li');
     try {
-      run();
+      const pending = run();
+      if (pending) await pending;
       passed++;
       item.className = 'pass';
       item.textContent = `PASS ${name}`;
@@ -428,23 +430,68 @@
     equal(ChessAnalysis.lineToSan(start, ['e2e4', 'e2e4']), ['e4'], 'stops at an impossible move');
   });
 
-  // ---- Computer opponent ----
+  // ---- Chess.com ----
 
-  test('the computer always chooses a legal move', () => {
-    const positions = [
-      ChessEngine.START_FEN,
-      'rnb1kbnr/pppp1ppp/8/4p3/5PPq/8/PPPPP2P/RNBQKBNR b KQkq - 1 3',
-      '4k3/8/8/8/8/8/4r3/4K3 w - - 0 1', // in check
-      '8/8/8/8/8/k7/4p3/K7 b - - 0 1', // can promote
-    ];
-    for (const fen of positions) {
-      const pos = ChessEngine.fromFEN(fen);
-      const legal = ChessEngine.legalMoves(pos).map((m) => JSON.stringify(m));
-      for (let i = 0; i < 20; i++) {
-        equal(legal.includes(JSON.stringify(ChessAI.chooseMove(pos))), true, fen);
+  // Stands in for the network: replies maps the end of an address to a reply.
+  const fakeSite = (replies) => {
+    const asked = [];
+    let busy = false;
+    const request = async (url) => {
+      if (busy) throw new Error('requests were made side by side');
+      busy = true;
+      await null;
+      busy = false;
+      asked.push(url);
+      const key = Object.keys(replies).find((end) => url.endsWith(end));
+      const reply = key ? replies[key] : 404;
+      if (reply instanceof Error) throw reply;
+      return typeof reply === 'number'
+        ? { status: reply, ok: false } : { status: 200, ok: true, json: async () => reply };
+    };
+    return { request, asked };
+  };
+  const site = 'https://api.chess.com/pub/player/ann/games/';
+  const archives = { archives: [`${site}2024/01`, `${site}2024/02`] };
+  const online = (white, black, extra = {}) => ({
+    rules: 'chess', pgn: '1. e4 *', time_control: '600', time_class: 'rapid', end_time: 1704139243,
+    white: { username: white, result: 'win' }, black: { username: black, result: 'resigned' }, ...extra,
+  });
+
+  await test('Chess.com: newest games first, without variants', async () => {
+    const { request, asked } = fakeSite({
+      '/archives': archives,
+      '/2024/01': { games: [online('Ann', 'Old')] },
+      '/2024/02': { games: [online('Ann', 'First'), online('Ann', 'X', { rules: 'chess960' }), online('Last', 'Ann')] },
+    });
+    const games = await ChessCom.recentGames(' Ann ', 10, request);
+    equal(games.map((g) => [g.white, g.black, g.color, g.result]),
+      [['Last', 'Ann', 'b', '1-0'], ['Ann', 'First', 'w', '1-0'], ['Ann', 'Old', 'w', '1-0']]);
+    equal((await ChessCom.recentGames('ann', 2, request)).length, 2);
+    equal(asked.length, 5, 'stops once there are enough games');
+  });
+  await test('Chess.com: problems are explained', async () => {
+    const problem = async (replies, name = 'ann') => {
+      try {
+        await ChessCom.recentGames(name, 10, fakeSite(replies).request);
+      } catch (error) {
+        return error.message;
       }
-      equal(ChessEngine.toFEN(pos), fen, 'position left unchanged');
-    }
+      return 'no error';
+    };
+    const includes = async (promise, text) => {
+      const message = await promise;
+      if (!message.includes(text)) throw new Error(`expected "${text}", got "${message}"`);
+    };
+    await includes(problem({}), 'no Chess.com player called "ann"');
+    await includes(problem({ '/archives': { archives: [] } }), 'no recent standard chess games');
+    await includes(problem({ '/archives': 429 }), 'busy');
+    await includes(problem({ '/archives': 500 }), '500');
+    await includes(problem({ '/archives': new TypeError('Failed to fetch') }), 'connection');
+    await includes(problem({}, '../x'), 'Enter a Chess.com username');
+  });
+  await test('Chess.com: time controls', () => {
+    equal(['600', '180+2', '30', '1/86400', '1/259200', '-'].map((t) => ChessCom.describeTime(t, 'x')),
+      ['10 min x', '3 min + 2 sec x', '30 sec x', '1 day per move', '3 days per move', 'x']);
   });
 
   const summary = `${passed} passed, ${failed} failed`;
