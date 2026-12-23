@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Chess</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main>
+    <div id="board" role="group" aria-label="Chess board. Use the arrow keys to move between squares and Enter to choose one."></div>
+
+    <section class="panel" aria-label="Game">
+      <h1 id="status" role="status"></h1>
+
+      <dl class="captures">
+        <dt>White has taken</dt>
+        <dd id="captured-w"></dd>
+        <dt>Black has taken</dt>
+        <dd id="captured-b"></dd>
+      </dl>
+
+      <ol id="moves" aria-label="Moves" tabindex="0"></ol>
+
+      <div class="actions">
+        <button type="button" id="undo">Undo</button>
+        <button type="button" id="flip">Flip board</button>
+        <button type="button" id="new-game">New game</button>
+      </div>
+    </section>
+  </main>
+
+  <dialog id="promotion" aria-labelledby="promotion-title">
+    <form method="dialog">
+      <h2 id="promotion-title">Promote pawn to</h2>
+      <div id="promotion-choices"></div>
+    </form>
+  </dialog>
+
+  <dialog id="confirm-new" aria-labelledby="confirm-title">
+    <form method="dialog">
+      <h2 id="confirm-title">Start a new game?</h2>
+      <p>The current game will be lost.</p>
+      <div class="actions">
+        <button value="">Keep playing</button>
+        <button value="new" class="primary">New game</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="js/engine.js"></script>
+  <script src="js/game.js"></script>
+  <script src="js/ui.js"></script>
+</body>
+</html>
