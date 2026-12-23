@@ -506,8 +506,8 @@
   test('great moves: cut-offs for both colours', () => {
     for (const pgn of ['1. e4', '1. e4 e5']) {
       const label = (options) => labelOf(pgn, options);
-      equal(label({ after: 60, alternative: 39.9 }), 'great', 'far better than the rest');
-      equal(label({ after: 60, alternative: 40.1 }), null, 'not far enough');
+      equal(label({ after: 60, alternative: 49.9 }), 'great', 'far better than the rest');
+      equal(label({ after: 60, alternative: 50.1 }), null, 'not far enough');
       equal(label({ after: 45.1, alternative: 10 }), 'great', 'holding on');
       equal(label({ after: 44.9, alternative: 10 }), null, 'still losing');
       equal(label({ before: 61.9, after: 60, alternative: 30, best: false }), 'great', 'nearly best');
@@ -525,9 +525,10 @@
   test('brilliant sacrifices: cut-offs for both colours', () => {
     for (const [pgn, ply] of [[MORPHY, 31], [FISCHER, 34]]) {
       const label = (options) => labelOf(pgn, { ply, ...options });
-      equal(label({ after: 80, alternative: 78 }), 'brilliant', 'no need to be the only good move');
+      equal(label({ after: 80, alternative: 74.9 }), 'brilliant', 'no need to be the only good move');
+      equal(label({ after: 80, alternative: 75.1 }), null, 'a safe move was as good');
       equal(label({ after: 50.1, alternative: 45 }), 'brilliant', 'not worse afterwards');
-      equal(label({ after: 49.9, alternative: 45 }), null, 'worse afterwards');
+      equal(label({ after: 49.9, alternative: 40 }), null, 'worse afterwards');
       equal(label({ after: 97, alternative: 89.9 }), 'brilliant');
       equal(label({ after: 97, alternative: 90.1 }), null, 'already winning');
       equal(label({ before: 85, after: 80, alternative: 70, best: false }), 'inaccuracy', 'not good enough');
@@ -574,7 +575,10 @@
       equal(label({ before: 75, after: 59.9 }), 'miss', 'gave it back');
       equal(label({ before: 75, after: 60.1 }), 'mistake', 'kept some of it');
       equal(label({ before: 90, after: 70, earlier: 71 }), 'blunder', 'already winning before');
-      equal(label({ before: 75, after: 39.9 }), 'blunder', 'now losing');
+      equal(label({ before: 75, after: 35.1 }), 'miss', 'a little worse than before');
+      equal(label({ before: 75, after: 34.9 }), 'blunder', 'much worse than before');
+      equal(label({ before: 75, after: 59.9, earlier: 10 }), 'miss', 'no longer winning');
+      equal(label({ before: 95, after: 60.1, earlier: 10 }), 'blunder', 'still better');
       equal(label({ before: 75, after: 50, earlier: 72 }), 'blunder', 'no mistake to punish');
     }
     const { main } = treeOf('1. e4 e5');
@@ -622,7 +626,7 @@
     equal(after(FISCHER, 22, good, { score: { cp: -300 }, best: 'a7a6', line: ['a7a6'] }),
       'Gives up a knight, and every other move is much worse.', 'nothing won back');
     equal(after(FISCHER, 22, good), 'Gives up a knight, and every other move is much worse.', 'not asked yet');
-    equal(after(FISCHER, 22, { after: 80, alternative: 78 }),
+    equal(after(FISCHER, 22, { after: 80, alternative: 74 }),
       "Gives up a knight, and Stockfish finds nothing clearly better.", 'other good moves');
     equal(after(QUEEN_RECAPTURE, 2, good), 'Gives up the queen for a knight, and every other move is much worse.');
   });
@@ -643,7 +647,8 @@
     const why = (pgn, after, alternative) => ChessAnalysis.explain(judged(pgn, { after, alternative }));
     equal(why('1. e4', 80, 58), 'The only move that keeps a winning position. After anything else, the game is about level.');
     equal(why('1. e4 e5', 80, 30), 'The only move that keeps a winning position. After anything else, White is ahead.');
-    equal(why('1. e4', 95, 65), 'The only move that keeps a winning position. Anything else gives away much of the advantage.');
+    equal(why('1. e4', 95, 65), 'The only move that keeps a winning position. Anything else gives away part of the advantage.');
+    equal(why('1. e4', 52, 41), 'The only move that keeps the game level. After anything else, Black is better.');
     equal(why('1. e4 e5', 65, 42), 'The only move that keeps the advantage. After anything else, the game is about level.');
     equal(why('1. e4', 50, 20), 'The only move that keeps the game level. After anything else, Black is ahead.');
     equal(why('1. e4', 60, 55), '', 'other moves need no explanation');

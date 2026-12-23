@@ -5,6 +5,7 @@
 const ChessBoard = (() => {
   'use strict';
 
+  const SLIDE_TIME = 160; // milliseconds for a piece to reach its square
   const DRAG_DISTANCE = 5; // pixels the pointer must travel before a press becomes a drag
   const NAMES = { k: 'king', q: 'queen', r: 'rook', b: 'bishop', n: 'knight', p: 'pawn' };
   const COLORS = { w: 'White', b: 'Black' };
@@ -16,7 +17,7 @@ const ChessBoard = (() => {
 
   function pieceElement({ color, type }) {
     const el = document.createElement('span');
-    el.className = `piece ${color}`;
+    el.className = `piece ${color} type-${type}`;
     el.textContent = GLYPHS[type];
     el.setAttribute('aria-hidden', 'true');
     return el;
@@ -34,7 +35,8 @@ const ChessBoard = (() => {
   }
 
   /*
-   * getView() returns what to show: { position, lastMove }.
+   * getView() returns what to show: { position, lastMove, label }. The label of the
+   * last move, if any, is { name, symbol }, and is drawn on the square it landed on.
    * movesFrom(square) returns the moves that may be made from a square now.
    * onMove(move) is called with the chosen move.
    */
@@ -47,6 +49,8 @@ const ChessBoard = (() => {
     let ignoreClick = false;
     let pendingPromotion = null;
     let arrow = null;
+    let shown = null; // the board as last drawn, to tell what has moved
+    let dropped = false; // a dragged piece is already where it should be
 
     // Converts between a place on screen and a square; it works in both directions.
     const orient = (n) => (flipped ? 63 - n : n);
@@ -71,10 +75,12 @@ const ChessBoard = (() => {
       return el;
     };
     const arrowLayer = svg('svg', { class: 'arrows', viewBox: '0 0 8 8', 'aria-hidden': 'true' });
-    boardEl.append(arrowLayer);
+    const markLayer = document.createElement('div');
+    markLayer.setAttribute('aria-hidden', 'true');
+    boardEl.append(arrowLayer, markLayer);
 
     function render() {
-      const { position, lastMove } = getView();
+      const { position, lastMove, label = null } = getView();
       const targets = new Set(selected === null ? [] : movesFrom(selected).map((m) => m.to));
       const checked = ChessEngine.inCheck(position)
         ? ChessEngine.kingSquare(position.board, position.turn) : null;
@@ -112,6 +118,59 @@ const ChessBoard = (() => {
         if (piece) el.append(pieceElement(piece));
       });
       renderArrow();
+      renderMark(lastMove, label);
+
+      const before = shown;
+      shown = { board: position.board, flipped };
+      if (before && before.board !== shown.board && before.flipped === flipped && !dropped && ChessTheme.animated()) {
+        for (const [from, to] of findSlides(before.board, shown.board)) slide(from, to);
+      }
+    }
+
+    // Which pieces went where between two boards, as [from, to] pairs. Works forwards
+    // and backwards, and finds nothing if the boards are more than a move apart.
+    function findSlides(before, after) {
+      const differs = (a, b) => (a && a.color + a.type) !== (b && b.color + b.type);
+      const changed = after.map((_, sq) => sq).filter((sq) => differs(before[sq], after[sq]));
+      if (changed.length > 4) return [];
+      const left = changed.filter((sq) => before[sq]);
+      return changed.filter((sq) => after[sq]).flatMap((to) => {
+        const { color, type } = after[to];
+        const from = left.find((sq) => sq !== to && before[sq].color === color && before[sq].type === type) ??
+          left.find((sq) => sq !== to && before[sq].color === color && (before[sq].type === 'p' || type === 'p'));
+        return from === undefined ? [] : [[from, to]];
+      });
+    }
+
+    function slide(from, to) {
+      const el = squareEls[orient(to)];
+      const x = (orient(from) % 8) - (orient(to) % 8);
+      const y = Math.floor(orient(from) / 8) - Math.floor(orient(to) / 8);
+      const size = el.offsetWidth;
+      el.classList.add('sliding');
+      el.querySelector('.piece').animate(
+        [{ transform: `translate(${x * size}px, ${y * size}px)` }, { transform: 'none' }],
+        { duration: SLIDE_TIME, easing: 'ease-out' },
+      ).onfinish = () => el.classList.remove('sliding');
+    }
+
+    // The symbol for a brilliant move, a blunder and so on, at the corner of the square.
+    let marked = '';
+    function renderMark(lastMove, label) {
+      if (label) boardEl.dataset.label = label.name;
+      else delete boardEl.dataset.label;
+      const place = label ? orient(lastMove.to) : null;
+      const key = label ? `${label.name} ${place}` : '';
+      if (key === marked) return; // don't replay its animation
+      marked = key;
+      markLayer.replaceChildren();
+      if (!label) return;
+      const el = document.createElement('span');
+      el.className = `mark-on-board badge ${label.name}`;
+      el.textContent = label.symbol;
+      el.style.left = `${Math.min(94.6, ((place % 8) + 1) * 12.5 - 3.2)}%`;
+      el.style.top = `${Math.max(0.4, Math.floor(place / 8) * 12.5 - 1.8)}%`;
+      markLayer.append(el);
     }
 
     function coordinate(kind, text) {
@@ -285,7 +344,9 @@ const ChessBoard = (() => {
       setTimeout(() => { ignoreClick = false; }, 0);
 
       const to = drop ? squareAt(event) : null;
+      dropped = true;
       if (to === null || !attemptMove(from, to)) select(null);
+      dropped = false;
     }
     window.addEventListener('pointerup', (event) => endDrag(event, true));
     window.addEventListener('pointercancel', (event) => endDrag(event, false));

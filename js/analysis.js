@@ -18,7 +18,8 @@ const ChessAnalysis = (() => {
 
   // What it takes to earn a good label, in points of win chance unless noted.
   const NEARLY_BEST = 2;
-  const GREAT_LEAD = 20; // over every other move
+  const GREAT_LEAD = 10; // over every other move, so each of those would be a mistake
+  const BRILLIANT_LEAD = 5; // over every other move, or the sacrifice was for nothing
   const HOLDING = 45; // a good move may not leave you worse off than this
   const SACRIFICE = 2; // in pawns
   const ALREADY_WON = 90;
@@ -26,7 +27,8 @@ const ChessAnalysis = (() => {
   const WINNING = 70;
   const LEVEL = [40, 60];
   const CHANCE = 65; // what the opponent must offer for a miss
-  const GIVEN_BACK = 10; // how close to the old chance counts as giving it back
+  const GIVEN_BACK = 10; // how much of it may be kept for a miss
+  const MUCH_WORSE = 15; // than before the opponent's mistake; not just a miss
   const SHORT_MATE = 5; // moves; longer ones are too easily overlooked with a queen
   const EXTRA_NODES = 100000;
 
@@ -277,7 +279,8 @@ const ChessAnalysis = (() => {
     if (after < HOLDING || !isSound(node)) return null;
     if (isUnderpromotion(node) && underpromotionReason(node)) return 'brilliant';
     if (otherwise === null) return null;
-    if (after >= 50 && otherwise < ALREADY_WON && isSacrifice(node)) return 'brilliant';
+    const paysOff = after >= 50 && after - otherwise >= BRILLIANT_LEAD && otherwise < ALREADY_WON;
+    if (paysOff && isSacrifice(node)) return 'brilliant';
     return after - otherwise >= GREAT_LEAD && !isObvious(node) ? 'great' : null;
   }
 
@@ -287,13 +290,29 @@ const ChessAnalysis = (() => {
     const { before, after } = chances(node);
     const earlier = 100 - chances(node.parent).before;
     return ['mistake', 'blunder'].includes(badRating(node.parent)) &&
-      earlier < WINNING && before >= CHANCE && after >= LEVEL[0] && after <= earlier + GIVEN_BACK;
+      earlier < WINNING && before >= CHANCE &&
+      after <= Math.max(LEVEL[1], earlier + GIVEN_BACK) && after >= earlier - MUCH_WORSE;
   }
+
+  const reviews = new WeakMap();
 
   // What Stockfish thought of the move leading to this node, or null if not known yet.
   // Good labels only appear once the extra questions below have been answered.
   function review(node) {
     if (!isAnalysed(node)) return null;
+    // Everything the answer depends on; the page asks far more often than it changes.
+    const { parent, extra } = node;
+    const basis = [parent.result.score, parent.result.best, node.result.score, extra.alternative, extra.queen,
+      parent.parent && parent.parent.result && parent.parent.result.score,
+      parent.parent && parent.parent.result && parent.parent.result.best];
+    const last = reviews.get(node);
+    if (last && last.basis.every((value, i) => value === basis[i])) return last.answer;
+    const answer = workOutReview(node);
+    reviews.set(node, { basis, answer });
+    return answer;
+  }
+
+  function workOutReview(node) {
     const { best } = node.parent.result;
     let rating = badRating(node);
     if (!rating) rating = goodRating(node);
@@ -373,8 +392,9 @@ const ChessAnalysis = (() => {
     const opponent = COLORS[node.position.turn];
     const kept = after >= WINNING ? 'a winning position' : after > LEVEL[1] ? 'the advantage' : 'the game level';
     const rest = otherwise < LEVEL[0] ? `After anything else, ${opponent} is ahead.`
+      : after <= LEVEL[1] ? `After anything else, ${opponent} is better.`
       : otherwise <= LEVEL[1] ? 'After anything else, the game is about level.'
-        : 'Anything else gives away much of the advantage.';
+        : 'Anything else gives away part of the advantage.';
     return `The only move that keeps ${kept}. ${rest}`;
   }
 

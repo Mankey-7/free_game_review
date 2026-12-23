@@ -6,6 +6,7 @@
   <meta name="description" content="Free chess game analysis with Stockfish, running in your browser.">
   <title>Chess analysis</title>
   <link rel="stylesheet" href="style.css">
+  <script src="js/theme.js"></script>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='6' fill='%231f6f78'/><path d='M9 26h14v-3h-2l-1-6h2v-3h-2l-1-3a4 4 0 1 0-6 0l-1 3h-2v3h2l-1 6H9z' fill='white'/></svg>">
 </head>
 <body>
@@ -16,10 +17,12 @@
 
   <main class="analysis">
     <div class="board-area">
+      <div id="player-top" class="player"></div>
       <div class="board-row">
         <div id="eval-bar" role="img"><div id="eval-fill"></div><span id="eval-text"></span></div>
         <div id="board"></div>
       </div>
+      <div id="player-bottom" class="player"></div>
       <div class="actions steps">
         <button type="button" id="first" aria-label="First move">⏮︎</button>
         <button type="button" id="back" aria-label="Previous move">◀︎</button>
@@ -60,10 +63,12 @@
         <p id="details" class="muted"></p>
       </header>
 
-      <div id="progress-row" class="row">
-        <progress id="progress" aria-label="Analysis progress"></progress>
-        <span id="progress-text"></span>
-        <button type="button" id="cancel">Cancel</button>
+      <div id="progress-row">
+        <p id="progress-text"></p>
+        <div class="row">
+          <progress id="progress" aria-label="Analysis progress"></progress>
+          <button type="button" id="cancel">Cancel</button>
+        </div>
       </div>
       <p id="analysis-error" class="error" role="alert" hidden></p>
 
@@ -142,6 +147,7 @@
     Analysis by <a href="https://stockfishchess.org">Stockfish</a>, using
     <a href="https://github.com/nmrugg/stockfish.js/tree/v19.0.1">Stockfish.js 19.0.1</a>
     (<a href="vendor/stockfish/Copying.txt">GPL-3.0 licence</a>).
+    Piece sets are by <a href="vendor/pieces/README.md">their own authors</a>.
     Win chances use <a href="https://lichess.org/page/accuracy">Lichess's formula</a>.
   </footer>
 

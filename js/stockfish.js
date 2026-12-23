@@ -10,6 +10,7 @@ const Stockfish = (() => {
   const ENGINE = 'vendor/stockfish/stockfish-19-lite-single.js';
   const START_LIMIT = 60000; // milliseconds, allowing for a slow download
   const MAX_WORKERS = 6;
+  const REST_TIME = 30000; // milliseconds to keep unused engines ready
 
   function readInfo(line) {
     const score = / score (cp|mate) (-?\d+)( lowerbound| upperbound)?/.exec(line);
@@ -136,6 +137,15 @@ const Stockfish = (() => {
     };
   }
 
+  // Starting engines takes most of a second, so finished ones are kept for a while.
+  const resting = [];
+  let restTimer = null;
+  function rest(engines) {
+    resting.push(...engines);
+    clearTimeout(restTimer);
+    restTimer = setTimeout(() => resting.splice(0).forEach((engine) => engine.close()), REST_TIME);
+  }
+
   // Works through many questions using several engines at once.
   // onResult(index, result) is called as each one finishes.
   function searchAll(questions, onResult) {
@@ -143,7 +153,7 @@ const Stockfish = (() => {
     const cores = navigator.hardwareConcurrency || 2;
     const wanted = Math.min(MAX_WORKERS, Math.max(3, Math.floor(cores / 2)));
     const count = Math.min(wanted, Math.max(1, cores - 1), questions.length);
-    const engines = Array.from({ length: count }, createEngine);
+    const engines = Array.from({ length: count }, () => resting.pop() || createEngine());
     let next = 0;
     let stopped = false;
     let stop;
@@ -156,16 +166,28 @@ const Stockfish = (() => {
         if (!stopped && result) onResult(index, result);
       }
     };
-    const closeAll = () => {
+    let released = false;
+    const release = (dismiss) => {
       stopped = true;
-      engines.forEach((engine) => engine.close());
+      if (released) return;
+      released = true;
+      dismiss(engines);
     };
     return {
       // Resolves to true when everything is finished, or false if cancelled.
-      finished: Promise.race([Promise.all(engines.map(work)).then(() => !stopped), cancelled])
-        .finally(closeAll),
+      finished: Promise.race([Promise.all(engines.map(work)).then(() => !stopped), cancelled]).then(
+        (complete) => {
+          release(rest);
+          return complete;
+        },
+        (error) => {
+          release((all) => all.forEach((engine) => engine.close()));
+          throw error;
+        },
+      ),
       cancel() {
-        closeAll();
+        engines.forEach((engine) => engine.cancel());
+        release(rest);
         stop(false);
       },
     };
