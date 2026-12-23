@@ -70,13 +70,20 @@
       <figure id="graph">
         <figcaption>
           White's chance of winning
-          <span class="legend"><span class="mark mistake"></span>Mistake <span class="mark blunder"></span>Blunder</span>
+          <span class="legend">
+            <span><span class="mark brilliant"></span>Brilliant</span>
+            <span><span class="mark great"></span>Great</span>
+            <span><span class="mark miss"></span>Miss</span>
+            <span><span class="mark mistake"></span>Mistake</span>
+            <span><span class="mark blunder"></span>Blunder</span>
+          </span>
         </figcaption>
         <div id="plot"></div>
       </figure>
 
       <div id="comment" aria-live="polite">
         <p id="verdict"></p>
+        <p id="reason" hidden></p>
         <p id="line" class="muted"></p>
         <div id="side-line" hidden>
           <span id="side-moves"></span>
@@ -91,6 +98,9 @@
           <tr>
             <td></td>
             <th scope="col">Accuracy</th>
+            <th scope="col"><abbr class="badge brilliant" title="Brilliant moves">!!</abbr></th>
+            <th scope="col"><abbr class="badge great" title="Great moves">!</abbr></th>
+            <th scope="col"><abbr class="badge miss" title="Missed chances">&#x2715;</abbr></th>
             <th scope="col"><abbr class="badge inaccuracy" title="Inaccuracies">?!</abbr></th>
             <th scope="col"><abbr class="badge mistake" title="Mistakes">?</abbr></th>
             <th scope="col"><abbr class="badge blunder" title="Blunders">??</abbr></th>
@@ -132,7 +142,7 @@
     Analysis by <a href="https://stockfishchess.org">Stockfish</a>, using
     <a href="https://github.com/nmrugg/stockfish.js/tree/v19.0.1">Stockfish.js 19.0.1</a>
     (<a href="vendor/stockfish/Copying.txt">GPL-3.0 licence</a>).
-    Ratings use <a href="https://lichess.org/page/accuracy">Lichess's formulas</a>.
+    Win chances use <a href="https://lichess.org/page/accuracy">Lichess's formula</a>.
   </footer>
 
   <script src="js/engine.js"></script>

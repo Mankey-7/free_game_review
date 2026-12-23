@@ -5,8 +5,12 @@
   const LIMIT = 'nodes 400000'; // how hard to think about each position
   const LINE_LENGTH = 8; // moves of best play to show
   const MAX_LISTED = 200;
-  const SYMBOLS = { inaccuracy: '?!', mistake: '?', blunder: '??' };
-  const PHRASES = { inaccuracy: 'an inaccuracy', mistake: 'a mistake', blunder: 'a blunder' };
+  // In the order of the summary table. Which of them are bad is up to ChessAnalysis.
+  const SYMBOLS = { brilliant: '!!', great: '!', miss: '\u2715', inaccuracy: '?!', mistake: '?', blunder: '??' };
+  const PHRASES = {
+    brilliant: 'brilliant', great: 'a great move', miss: 'a missed chance',
+    inaccuracy: 'an inaccuracy', mistake: 'a mistake', blunder: 'a blunder',
+  };
   const { COLORS, NAMES } = ChessBoard;
   const $ = (id) => document.getElementById(id);
 
@@ -15,6 +19,7 @@
   let current = tree.main[0]; // the move being looked at
   let view = 'load'; // 'load', 'review' or 'practice'
   let job = null; // the whole-game analysis while it runs
+  let extra = null; // progress of the extra questions about good moves: { done, total }
   let engine = null; // for single positions, started when first needed
   let progress = null; // an unfinished result for the current position
   let practice = null;
@@ -179,6 +184,7 @@
   function stopAnalysis() {
     if (job) job.cancel();
     job = null;
+    extra = null;
   }
 
   async function analyseGame() {
@@ -188,18 +194,59 @@
     for (const node of main) node.result = ChessAnalysis.finalResult(node.position);
     const waiting = main.filter((node) => !node.result);
     let mine = null;
+    // Resolves to false if it was cancelled or another game was opened meanwhile.
+    const run = async (questions, onResult) => {
+      const search = mine = job = Stockfish.searchAll(questions, onResult);
+      return await search.finished && job === search;
+    };
     try {
-      mine = job = Stockfish.searchAll(waiting.map(question), (index, result) => {
+      const finished = await run(waiting.map(question), (index, result) => {
         waiting[index].result = waiting[index].result || result;
         render();
       });
-      if (await mine.finished) ChessAnalysis.keepMates(main);
+      if (finished) {
+        ChessAnalysis.keepMates(main);
+        await askExtras(main, run);
+      }
     } catch (error) {
       if (job === mine) showError(error);
     }
-    if (job !== mine) return; // another game was opened meanwhile
+    if (job !== mine) return;
     job = null;
+    extra = null;
     render();
+    if (view === 'review' && !current.inGame) analyseCurrent(); // it may have been waiting for the game
+  }
+
+  // Asks what is needed to tell great and brilliant moves apart from good ones.
+  // Each round of answers can lead to a few more questions.
+  async function askExtras(nodes, run) {
+    for (;;) {
+      const asked = nodes.flatMap((node) =>
+        ChessAnalysis.extraQuestions(node).map((q) => ({ node, ...q })));
+      if (asked.length === 0) return;
+      extra = { done: 0, total: asked.length };
+      render();
+      const finished = await run(asked, (index, result) => {
+        asked[index].node.extra[asked[index].key] = result;
+        extra.done++;
+        render();
+      });
+      if (!finished) return;
+    }
+  }
+
+  // Asks one question outside the whole-game analysis. Resolves to null if a newer
+  // question replaced it or Stockfish failed.
+  async function askOne(details) {
+    try {
+      engine = engine || Stockfish.createEngine();
+      return await engine.search(details);
+    } catch (error) {
+      engine = null;
+      showError(error);
+      return null;
+    }
   }
 
   // Looks at the current position, and the one before it so the move can be rated.
@@ -210,23 +257,24 @@
       target.result = ChessAnalysis.finalResult(target.position);
       if (target.result) continue;
       if (target.inGame && job) continue; // already on its way
-      try {
-        engine = engine || Stockfish.createEngine();
-        const result = await engine.search({
-          ...question(target),
-          onProgress(partial) {
-            if (target !== current) return;
-            progress = partial;
-            renderPosition();
-          },
-        });
-        if (!result) return; // replaced by a newer question
-        target.result = target.result || result;
-      } catch (error) {
-        engine = null;
-        showError(error);
-        return;
-      }
+      const result = await askOne({
+        ...question(target),
+        onProgress(partial) {
+          if (target !== current) return;
+          progress = partial;
+          renderPosition();
+        },
+      });
+      if (!result) return;
+      target.result = target.result || result;
+      if (node === current) render();
+    }
+    while (node === current && view === 'review' && !(node.inGame && job)) {
+      const [next] = ChessAnalysis.extraQuestions(node);
+      if (!next) return;
+      const result = await askOne(next);
+      if (!result) return;
+      node.extra[next.key] = result;
       if (node === current) render();
     }
   }
@@ -369,17 +417,23 @@
     } else if (!review) {
       parts.push(`${moveLabel(current)}.`, job || engine ? 'Stockfish is thinking…' : '');
     } else if (review.rating) {
-      parts.push(badge(review.rating), `${moveLabel(current)} is ${PHRASES[review.rating]}. ${review.bestSan} was best.`);
+      parts.push(badge(review.rating), `${moveLabel(current)} is ${PHRASES[review.rating]}.`,
+        review.isBad ? `${review.bestSan} was best.` : '');
+    } else if (review.isBest) {
+      parts.push(badge('best'), `${moveLabel(current)} is the best move.`);
     } else {
-      parts.push(`${moveLabel(current)} is ${review.isBest ? 'the best move' : 'a good move'}.`);
+      parts.push(`${moveLabel(current)} is a good move.`);
     }
     const verdict = parts.filter(Boolean).flatMap((part, i) => (i === 0 ? [part] : [' ', part]));
     if (result && result.score.mate !== undefined) verdict.push(` ${describeScore(result.score)}.`);
     $('verdict').replaceChildren(...verdict);
+    const reason = ChessAnalysis.explain(current);
+    $('reason').textContent = reason;
+    $('reason').hidden = !reason;
 
     // After a poor move, show what would have been better; otherwise what comes next.
     const { parent } = current;
-    if (review && review.rating) {
+    if (review && review.isBad) {
       $('line').textContent = `Better: ${writeLine(parent.position, parent.result.line)}`;
     } else if (result && result.line.length > 0) {
       $('line').textContent = `Best play from here: ${writeLine(current.position, result.line)}`;
@@ -389,7 +443,7 @@
   }
 
   function badge(rating) {
-    const el = element('span', `badge ${rating}`, SYMBOLS[rating]);
+    const el = element('span', `badge ${rating}`, rating === 'best' ? '\u2605' : SYMBOLS[rating]);
     el.title = rating;
     return el;
   }
@@ -403,12 +457,12 @@
   }
 
   function renderProgress() {
-    const total = tree.main.length;
-    const done = tree.main.filter((node) => node.result).length;
+    const { done, total } = extra ||
+      { done: tree.main.filter((node) => node.result).length, total: tree.main.length };
     $('progress-row').hidden = job === null;
     $('progress').max = total;
     $('progress').value = done;
-    $('progress-text').textContent = `${done} of ${total} positions`;
+    $('progress-text').textContent = extra ? `Good moves: ${done} of ${total}` : `${done} of ${total} positions`;
   }
 
   let shownMove = null;
@@ -424,7 +478,8 @@
       }
       const review = ChessAnalysis.review(node);
       const button = moveButton(node, node.san);
-      if (review && review.rating) button.append(' ', badge(review.rating));
+      const label = review && (review.rating || (review.isBest && 'best'));
+      if (label) button.append(' ', badge(label));
       rows[rows.length - 1].append(button);
     }
     const list = $('moves');
@@ -466,8 +521,9 @@
       return row;
     }));
 
-    $('practise').disabled = job !== null || ChessAnalysis.mistakes(tree, ['w', 'b']).length === 0;
-    $('practise').textContent = complete && $('practise').disabled ? 'No mistakes to practise' : 'Practise mistakes';
+    const none = ChessAnalysis.mistakes(tree, ['w', 'b']).length === 0;
+    $('practise').disabled = job !== null || none;
+    $('practise').textContent = complete && none ? 'No mistakes to practise' : 'Practise mistakes';
   }
 
   // ---- Practising mistakes ----

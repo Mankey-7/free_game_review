@@ -5,14 +5,15 @@
  * Scores are always from White's side: { cp } in hundredths of a pawn, or
  * { mate, winner } for a forced checkmate in that many moves (0 = already mated).
  *
- * The formulas are Lichess's: https://lichess.org/page/accuracy
+ * Win chances and accuracy use Lichess's formulas: https://lichess.org/page/accuracy
+ * The rating cut-offs are Chess.com's: https://support.chess.com/en/articles/8572705
  */
 const ChessAnalysis = (() => {
   'use strict';
 
   const CP_LIMIT = 1000;
   // Points of win chance lost, worst first.
-  const CUTOFFS = [[15, 'blunder'], [10, 'mistake'], [5, 'inaccuracy']];
+  const CUTOFFS = [[20, 'blunder'], [10, 'mistake'], [5, 'inaccuracy']];
   const BAD = ['miss', 'inaccuracy', 'mistake', 'blunder'];
 
   // What it takes to earn a good label, in points of win chance unless noted.
@@ -24,6 +25,8 @@ const ChessAnalysis = (() => {
   const QUEEN_WORSE = 10;
   const WINNING = 70;
   const LEVEL = [40, 60];
+  const CHANCE = 65; // what the opponent must offer for a miss
+  const GIVEN_BACK = 10; // how close to the old chance counts as giving it back
   const SHORT_MATE = 5; // moves; longer ones are too easily overlooked with a queen
   const EXTRA_NODES = 100000;
 
@@ -51,20 +54,11 @@ const ChessAnalysis = (() => {
   }
 
   const winPercentFor = (score, color) => (color === 'w' ? winPercent(score) : 100 - winPercent(score));
-  const cpForPlayer = (score, color) => (color === 'w' ? score.cp : -score.cp);
 
   // Returns 'inaccuracy', 'mistake', 'blunder', or null for a sound move by color.
+  // A forced checkmate counts like a very big lead, so missing one hardly matters if
+  // the position stays just as winning.
   function rate(before, after, color) {
-    const byLead = (cp) => (cp > 999 ? 'inaccuracy' : cp > 700 ? 'mistake' : 'blunder');
-    if (isMate(before)) {
-      if (before.winner !== color) return null; // already lost
-      if (!isMate(after)) return byLead(cpForPlayer(after, color)); // missed a checkmate
-      return after.winner === color ? null : 'blunder';
-    }
-    if (isMate(after)) {
-      // Allowed a checkmate: less serious if the position was already hopeless.
-      return after.winner === color ? null : byLead(-cpForPlayer(before, color));
-    }
     const lost = winPercentFor(before, color) - winPercentFor(after, color);
     const cutoff = CUTOFFS.find(([points]) => lost >= points);
     return cutoff ? cutoff[1] : null;
@@ -287,12 +281,13 @@ const ChessAnalysis = (() => {
     return after - otherwise >= GREAT_LEAD && !isObvious(node) ? 'great' : null;
   }
 
-  // The opponent slipped, and this move let the winning chance go.
+  // The opponent's mistake offered a winning chance, and this move gave it back.
   function isMiss(node) {
     if (!isAnalysed(node.parent)) return false;
     const { before, after } = chances(node);
+    const earlier = 100 - chances(node.parent).before;
     return ['mistake', 'blunder'].includes(badRating(node.parent)) &&
-      before >= WINNING && after >= LEVEL[0] && after <= LEVEL[1];
+      earlier < WINNING && before >= CHANCE && after >= LEVEL[0] && after <= earlier + GIVEN_BACK;
   }
 
   // What Stockfish thought of the move leading to this node, or null if not known yet.
@@ -357,6 +352,121 @@ const ChessAnalysis = (() => {
     return [];
   }
 
+  // ---- Explanations ----
+  // Each says only what the rules or Stockfish have confirmed.
+
+  const NAMES = { k: 'king', q: 'queen', r: 'rook', b: 'bishop', n: 'knight', p: 'pawn' };
+  const COLORS = { w: 'White', b: 'Black' };
+  const a = (type) => (type === 'q' ? 'the queen' : `a ${NAMES[type]}`);
+  const numbered = (position, san) => `${ChessNotation.moveNumber(position)} ${san}`;
+
+  function explain(node) {
+    const { rating } = review(node) || {};
+    if (rating === 'great') return explainGreat(node);
+    if (rating !== 'brilliant') return '';
+    return isUnderpromotion(node) && underpromotionReason(node)
+      ? explainUnderpromotion(node) : explainSacrifice(node);
+  }
+
+  function explainGreat(node) {
+    const { after, otherwise } = chances(node);
+    const opponent = COLORS[node.position.turn];
+    const kept = after >= WINNING ? 'a winning position' : after > LEVEL[1] ? 'the advantage' : 'the game level';
+    const rest = otherwise < LEVEL[0] ? `After anything else, ${opponent} is ahead.`
+      : otherwise <= LEVEL[1] ? 'After anything else, the game is about level.'
+        : 'Anything else gives away much of the advantage.';
+    return `The only move that keeps ${kept}. ${rest}`;
+  }
+
+  function explainSacrifice(node) {
+    const color = node.parent.position.turn;
+    const { move, node: taken } = acceptance(node);
+    const { captured } = node.move;
+    const isPiece = valueOf(move.captured) - valueOf(captured) >= SACRIFICE;
+    const gift = isPiece
+      ? `Gives up ${a(move.captured.type)}${captured ? ` for ${a(captured.type)}` : ''}` : 'Gives up material';
+    const ifTaken = `${gift}. If ${COLORS[node.position.turn]} ${isPiece ? 'takes it' : 'accepts'}`;
+
+    const { accepted } = node.extra;
+    if (accepted) {
+      const { score, best, line } = accepted;
+      const [reply] = best ? lineToSan(taken.position, [best]) : [];
+      if (score.winner === color) {
+        return score.mate === 1 && reply && reply.endsWith('#')
+          ? `${ifTaken}, ${numbered(taken.position, reply.slice(0, -1))} is checkmate.`
+          : `${ifTaken}, ${COLORS[color]} can force checkmate in ${score.mate}.`;
+      }
+      if (reply && winsBack(taken.position, line, material(node).before)) {
+        return `${ifTaken}, ${COLORS[color]} wins the material back, starting with ${numbered(taken.position, reply)}.`;
+      }
+    }
+    const { after, otherwise } = chances(node);
+    return after - otherwise >= GREAT_LEAD
+      ? `${gift}, and every other move is much worse.`
+      : `${gift}, and Stockfish finds nothing clearly better.`;
+  }
+
+  // Whether the player to move regains this lead in pawns within a few moves of best play.
+  function winsBack(position, line, lead) {
+    const color = position.turn;
+    let end = position;
+    for (const uci of line.slice(0, COUNT_DEPTH)) {
+      const move = ChessNotation.fromUci(uci, ChessEngine.legalMoves(end));
+      if (!move) break;
+      end = ChessEngine.applyMove(end, move);
+    }
+    return (end.turn === color ? settle(end) : -settle(end)) >= lead;
+  }
+
+  function explainUnderpromotion(node) {
+    const { move, position, parent, result } = node;
+    const name = NAMES[move.promotion];
+    const reason = underpromotionReason(node);
+    if (reason === 'checkmate') return `Promoting to a ${name} is checkmate. A queen wouldn't be.`;
+    if (reason === 'stalemate') {
+      const wins = chances(node).after >= WINNING;
+      return `A queen would be stalemate.${wins ? ` The ${name} keeps a winning position.` : ''}`;
+    }
+    if (reason === 'forced') {
+      return `Promoting to a ${name} forces checkmate in ${result.score.mate}. Stockfish finds no forced checkmate with a queen.`;
+    }
+
+    // Did the queen's extra power not matter because of a fork, by either side?
+    const queened = queenInstead(node);
+    const { line } = node.extra.queen;
+    const [reply] = lineToSan(queened, line.slice(1, 2));
+    if (reply) {
+      const answer = ChessNotation.fromUci(line[1], ChessEngine.legalMoves(queened));
+      const next = ChessEngine.applyMove(queened, answer);
+      const isFork = attackedBy(next, answer.to).some((sq) => sq === move.to) &&
+        attackedBy(next, answer.to).some((sq) => next.board[sq].type === 'k');
+      if (isFork && line[3] && line[3].slice(2, 4) === ChessEngine.squareName(move.to)) {
+        return `A queen would be lost to a fork by ${numbered(queened, reply)}.`;
+      }
+    }
+    if (move.promotion === 'n') {
+      const targets = attackedBy(position, move.to).map((sq) => position.board[sq])
+        .filter((piece) => piece.type === 'k' || valueOf(piece) >= VALUES.r)
+        .sort((p, q) => (q.type === 'k') - (p.type === 'k') || valueOf(q) - valueOf(p));
+      if (targets.length > 1) {
+        const [first, second] = targets.map((piece) => NAMES[piece.type]);
+        const both = first === second ? `two ${first}s` : `the ${first} and ${second}`;
+        return `The knight attacks ${both} at once, which a queen could not do.`;
+      }
+    }
+    return `A queen would be much weaker here${reply ? ` because of ${numbered(queened, reply)}` : ''}.`;
+  }
+
+  // The squares of enemy pieces that the piece on this square attacks.
+  function attackedBy(position, from) {
+    const attacker = position.board[from];
+    // Turn its own side's other pieces into obstacles that don't attack.
+    const board = position.board.map((piece, sq) =>
+      (piece && piece.color === attacker.color && sq !== from ? { color: ChessEngine.opposite(attacker.color), type: 'p' } : piece));
+    return position.board.flatMap((piece, sq) =>
+      (piece && piece.color !== attacker.color && ChessEngine.isAttacked(board, sq, attacker.color) ? [sq] : []));
+  }
+
   function lineToSan(position, uciMoves) {
     const sans = [];
     let pos = position;
@@ -373,6 +483,6 @@ const ChessAnalysis = (() => {
   return {
     whiteScore, winPercent, rate, moveAccuracy, gameAccuracy,
     createTree, uciPosition, finalResult, keepMates, review, mistakes, lineToSan,
-    materialAfter, isSacrifice, isObvious, extraQuestions,
+    materialAfter, isSacrifice, isObvious, extraQuestions, explain,
   };
 })();

@@ -17,6 +17,10 @@
   --marker: rgb(16 40 50 / 45%);
 
   /* Move ratings, always shown with a symbol as well. */
+  --brilliant: #0f817c;
+  --great: #3f6fc4;
+  --miss: #a3479f;
+  --on-good: #ffffff;
   --inaccuracy: #fbb315;
   --mistake: #f18a59;
   --blunder: #dc3c3d;
@@ -31,6 +35,10 @@
     --line: #3a4a53;
     --accent: #6fc0c8;
     --on-accent: #10242a;
+    --brilliant: #2fc4bd;
+    --great: #7ba3ea;
+    --miss: #d487d0;
+    --on-good: #0b0b0b;
   }
   .error { color: #ff9a92 !important; }
 }
@@ -313,7 +321,7 @@ main.analysis {
 #details { font-size: 0.875rem; }
 
 #graph { margin: 0; }
-#graph figcaption { display: flex; justify-content: space-between; font-size: 0.8125rem; color: var(--muted); }
+#graph figcaption { font-size: 0.8125rem; color: var(--muted); }
 #plot { position: relative; height: 120px; cursor: pointer; }
 #plot svg { display: block; border-radius: 4px; background: var(--surface); }
 #plot .middle { stroke: var(--line); }
@@ -321,10 +329,18 @@ main.analysis {
 #plot .line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; }
 #plot .current { stroke: var(--text); stroke-width: 1.5; }
 #plot .hover { stroke: var(--muted); }
-#plot circle, #plot path { stroke: var(--surface); stroke-width: 2; }
+#plot path { stroke: var(--surface); stroke-width: 2; }
+#plot .brilliant { fill: var(--brilliant); }
+#plot .great { fill: var(--great); }
+#plot .miss { fill: var(--miss); }
 #plot .mistake { fill: var(--mistake); }
 #plot .blunder { fill: var(--blunder); }
-.mark { display: inline-block; width: 0.6rem; height: 0.6rem; margin: 0 0.2rem 0 0.5rem; }
+.mark { display: inline-block; width: 0.6rem; height: 0.6rem; margin-right: 0.2rem; }
+.legend { display: flex; flex-wrap: wrap; gap: 0 0.5rem; }
+.legend > span { white-space: nowrap; }
+.mark.brilliant { background: var(--brilliant); clip-path: polygon(50% 0, 66% 32%, 100% 37%, 75% 61%, 81% 96%, 50% 80%, 19% 96%, 25% 61%, 0 37%, 34% 32%); }
+.mark.great { background: var(--great); clip-path: polygon(50% 0, 100% 95%, 0 95%); }
+.mark.miss { background: var(--miss); }
 .mark.mistake { border-radius: 50%; background: var(--mistake); }
 .mark.blunder { background: var(--blunder); transform: rotate(45deg) scale(0.85); }
 .tooltip {
@@ -356,6 +372,11 @@ main.analysis {
   text-align: center;
   text-decoration: none;
 }
+.badge.brilliant { background: var(--brilliant); color: var(--on-good); }
+.badge.great { background: var(--great); color: var(--on-good); }
+.badge.miss { background: var(--miss); color: var(--on-good); }
+.badge.best { min-width: 0; padding: 0; color: var(--muted); font-weight: 400; }
+.move[aria-current] .badge.best { color: inherit; }
 .badge.inaccuracy { background: var(--inaccuracy); color: #0b0b0b; }
 .badge.mistake { background: var(--mistake); color: #0b0b0b; }
 .badge.blunder { background: var(--blunder); color: #ffffff; }

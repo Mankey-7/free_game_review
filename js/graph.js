@@ -5,6 +5,15 @@ const ChessGraph = (() => {
   const HEIGHT = 120;
   const PAD = 6; // room for markers at the edges
 
+  // Marker outlines, drawn from the middle. Each label has its own shape as well as colour.
+  const SHAPES = {
+    brilliant: 'm0 -8l2.4 4.8l5.2 .7l-3.8 3.7l.9 5.3l-4.7 -2.5l-4.7 2.5l.9 -5.3l-3.8 -3.7l5.2 -.7',
+    great: 'm0 -7l6.5 11.5h-13',
+    miss: 'm-5 -5h10v10h-10',
+    mistake: 'm-5 0a5 5 0 1 0 10 0a5 5 0 1 0 -10 0',
+    blunder: 'm0 -6l6 6l-6 6l-6 -6',
+  };
+
   const svg = (name, attributes, ...children) => {
     const el = document.createElementNS('http://www.w3.org/2000/svg', name);
     for (const key of Object.keys(attributes)) el.setAttribute(key, attributes[key]);
@@ -65,12 +74,8 @@ const ChessGraph = (() => {
       }
       points.forEach((point, i) => {
         if (point.chance === null) return;
-        if (point.rating === 'mistake') {
-          chart.append(svg('circle', { class: 'mistake', cx: x(i), cy: y(point.chance), r: 5 }));
-        } else if (point.rating === 'blunder') {
-          const [cx, cy] = [x(i), y(point.chance)];
-          chart.append(svg('path', { class: 'blunder', d: `M${cx} ${cy - 6}l6 6l-6 6l-6 -6z` }));
-        }
+        const shape = SHAPES[point.rating];
+        if (shape) chart.append(svg('path', { class: point.rating, d: `M${x(i)} ${y(point.chance)}${shape}z` }));
       });
       holder.replaceChildren(chart);
       drawTooltip();

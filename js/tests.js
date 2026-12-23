@@ -342,7 +342,7 @@
   });
   test('rating cut-offs, for both colours', () => {
     const cases = [[4.9, null], [5.1, 'inaccuracy'], [9.9, 'inaccuracy'], [10.1, 'mistake'],
-      [14.9, 'mistake'], [15.1, 'blunder']];
+      [19.9, 'mistake'], [20.1, 'blunder']];
     for (const [lost, rating] of cases) {
       equal(ChessAnalysis.rate({ cp: 0 }, { cp: cpFor(50 - lost) }, 'w'), rating, `White loses ${lost}`);
       equal(ChessAnalysis.rate({ cp: 0 }, { cp: cpFor(50 + lost) }, 'b'), rating, `Black loses ${lost}`);
@@ -353,12 +353,13 @@
   test('rating moves that allow or miss checkmate', () => {
     const rate = ChessAnalysis.rate;
     equal(rate({ cp: 0 }, mate('b', 3), 'w'), 'blunder', 'allowed');
-    equal(rate({ cp: -800 }, mate('b', 3), 'w'), 'mistake', 'allowed when losing');
-    equal(rate({ cp: -1100 }, mate('b', 3), 'w'), 'inaccuracy', 'allowed when lost');
-    equal(rate({ cp: 1100 }, mate('w', 3), 'b'), 'inaccuracy', 'allowed by Black');
+    equal(rate({ cp: -800 }, mate('b', 3), 'w'), null, 'allowed when lost anyway');
+    equal(rate({ cp: -500 }, mate('b', 3), 'w'), 'mistake', 'allowed when losing');
+    equal(rate({ cp: -1100 }, mate('b', 3), 'w'), null, 'allowed when completely lost');
+    equal(rate({ cp: 0 }, mate('w', 3), 'b'), 'blunder', 'allowed by Black');
     equal(rate(mate('w', 2), { cp: 100 }, 'w'), 'blunder', 'missed');
-    equal(rate(mate('w', 2), { cp: 800 }, 'w'), 'mistake', 'missed, still better');
-    equal(rate(mate('w', 2), { cp: 1100 }, 'w'), 'inaccuracy', 'missed, still winning');
+    equal(rate(mate('w', 2), { cp: 600 }, 'w'), 'inaccuracy', 'missed, still winning');
+    equal(rate(mate('w', 2), { cp: 1100 }, 'w'), null, 'missed, but just as winning');
     equal(rate(mate('b', 2), mate('w', 2), 'b'), 'blunder', 'missed and allowed');
     equal(rate(mate('w', 2), mate('w', 5), 'w'), null, 'slower mate');
     equal(rate(mate('b', 2), mate('b', 1), 'w'), null, 'already lost');
@@ -499,6 +500,7 @@
     equal(sacrifice(FISCHER, 34), true, '17...Be6');
     equal(sacrifice(QUEEN_RECAPTURE), true, 'a recapture that loses the queen');
     equal(sacrifice('1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Bxc6'), false, 'an even trade');
+    equal(sacrifice(withFEN('6k1/3q4/p7/8/P7/3B4/8/3RK3 w - - 0 1', 'Bb5')), false, 'taking it would cost the queen');
     equal(sacrifice(withFEN('6k1/8/2p1p3/3p4/2N1B3/8/8/6K1 w - - 0 1', 'Ne5')), false, 'one piece was lost anyway');
   });
   test('great moves: cut-offs for both colours', () => {
@@ -567,9 +569,11 @@
     for (const pgn of ['1. e4 e5', '1. e4 e5 2. Nf3']) {
       const label = (options) => labelOf(pgn, { best: false, earlier: 50, ...options });
       equal(label({ before: 75, after: 50 }), 'miss');
-      equal(label({ before: 70.1, after: 59.9 }), 'miss');
-      equal(label({ before: 69.9, after: 50 }), 'blunder', 'not a winning chance');
-      equal(label({ before: 75, after: 61 }), 'mistake', 'still better');
+      equal(label({ before: 65.1, after: 50 }), 'miss');
+      equal(label({ before: 64.9, after: 50 }), 'mistake', 'not a big enough chance');
+      equal(label({ before: 75, after: 59.9 }), 'miss', 'gave it back');
+      equal(label({ before: 75, after: 60.1 }), 'mistake', 'kept some of it');
+      equal(label({ before: 90, after: 70, earlier: 71 }), 'blunder', 'already winning before');
       equal(label({ before: 75, after: 39.9 }), 'blunder', 'now losing');
       equal(label({ before: 75, after: 50, earlier: 72 }), 'blunder', 'no mistake to punish');
     }
@@ -600,6 +604,49 @@
     equal([queen.key, queen.limit.split('searchmoves ')[1]], ['queen', 'e7e8q']);
     const [accepted] = ask(MORPHY, { ply: 31, after: 95, alternative: 75 });
     equal([accepted.key, accepted.turn, accepted.position.endsWith('b3b8 d7b8')], ['accepted', 'w', true]);
+  });
+
+  test('explanations: sacrifices', () => {
+    const after = (pgn, ply, options, accepted) => {
+      const node = judged(pgn, { ply, ...options });
+      if (accepted) node.extra.accepted = accepted;
+      return ChessAnalysis.explain(node);
+    };
+    const good = { after: 80, alternative: 50 };
+    equal(after(MORPHY, 31, good, { score: mate('w', 1), best: 'd1d8', line: ['d1d8'] }),
+      'Gives up the queen. If Black takes it, 17. Rd8 is checkmate.');
+    equal(after(FISCHER, 34, good, { score: mate('b', 4), best: null, line: [] }),
+      'Gives up the queen. If White takes it, Black can force checkmate in 4.');
+    equal(after(FISCHER, 22, good, { score: { cp: -300 }, best: 'f6e4', line: ['f6e4', 'h2h3', 'e4c5'] }),
+      'Gives up a knight. If White takes it, Black wins the material back, starting with 12... Nxe4.');
+    equal(after(FISCHER, 22, good, { score: { cp: -300 }, best: 'a7a6', line: ['a7a6'] }),
+      'Gives up a knight, and every other move is much worse.', 'nothing won back');
+    equal(after(FISCHER, 22, good), 'Gives up a knight, and every other move is much worse.', 'not asked yet');
+    equal(after(FISCHER, 22, { after: 80, alternative: 78 }),
+      "Gives up a knight, and Stockfish finds nothing clearly better.", 'other good moves');
+    equal(after(QUEEN_RECAPTURE, 2, good), 'Gives up the queen for a knight, and every other move is much worse.');
+  });
+  test('explanations: underpromotions', () => {
+    const why = (pgn, options) => ChessAnalysis.explain(judged(pgn, options));
+    equal(why(PROMOTIONS.mate, { after: mate('w', 0) }), "Promoting to a knight is checkmate. A queen wouldn't be.");
+    equal(why(PROMOTIONS.stalemate, { after: 95 }), 'A queen would be stalemate. The rook keeps a winning position.');
+    equal(why(PROMOTIONS.stalemate, { after: 55 }), 'A queen would be stalemate.');
+    equal(why(PROMOTIONS.fork, { after: mate('w', 4), queen: 60 }),
+      "Promoting to a knight forces checkmate in 4. Stockfish finds no forced checkmate with a queen.");
+    equal(why(PROMOTIONS.escape, { after: 80, queen: escapeLine }), 'A queen would be lost to a fork by 1... Nd6+.');
+    equal(why(PROMOTIONS.fork, { after: 80, queen: 50 }), 'The knight attacks the king and queen at once, which a queen could not do.');
+    const saavedra = queenLine(0, ['c7c8q', 'd4c4', 'c8c4']);
+    equal(why(PROMOTIONS.saavedra, { after: 95, queen: saavedra }), 'A queen would be much weaker here because of 1... Rc4+.');
+    equal(why(PROMOTIONS.saavedra, { after: 95, queen: 50 }), 'A queen would be much weaker here.', 'no reply known');
+  });
+  test('explanations: great moves', () => {
+    const why = (pgn, after, alternative) => ChessAnalysis.explain(judged(pgn, { after, alternative }));
+    equal(why('1. e4', 80, 58), 'The only move that keeps a winning position. After anything else, the game is about level.');
+    equal(why('1. e4 e5', 80, 30), 'The only move that keeps a winning position. After anything else, White is ahead.');
+    equal(why('1. e4', 95, 65), 'The only move that keeps a winning position. Anything else gives away much of the advantage.');
+    equal(why('1. e4 e5', 65, 42), 'The only move that keeps the advantage. After anything else, the game is about level.');
+    equal(why('1. e4', 50, 20), 'The only move that keeps the game level. After anything else, Black is ahead.');
+    equal(why('1. e4', 60, 55), '', 'other moves need no explanation');
   });
 
   // ---- Reading Stockfish's answers ----

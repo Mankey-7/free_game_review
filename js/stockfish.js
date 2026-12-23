@@ -9,7 +9,7 @@ const Stockfish = (() => {
 
   const ENGINE = 'vendor/stockfish/stockfish-19-lite-single.js';
   const START_LIMIT = 60000; // milliseconds, allowing for a slow download
-  const MAX_WORKERS = 3;
+  const MAX_WORKERS = 6;
 
   function readInfo(line) {
     const score = / score (cp|mate) (-?\d+)( lowerbound| upperbound)?/.exec(line);
@@ -139,8 +139,10 @@ const Stockfish = (() => {
   // Works through many questions using several engines at once.
   // onResult(index, result) is called as each one finishes.
   function searchAll(questions, onResult) {
-    const spare = (navigator.hardwareConcurrency || 2) - 1;
-    const count = Math.min(MAX_WORKERS, Math.max(1, spare), questions.length);
+    // Half the processor's cores, or up to 3 on small devices, always leaving one free.
+    const cores = navigator.hardwareConcurrency || 2;
+    const wanted = Math.min(MAX_WORKERS, Math.max(3, Math.floor(cores / 2)));
+    const count = Math.min(wanted, Math.max(1, cores - 1), questions.length);
     const engines = Array.from({ length: count }, createEngine);
     let next = 0;
     let stopped = false;
