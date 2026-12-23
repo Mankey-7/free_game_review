@@ -134,6 +134,22 @@ const ChessAnalysis = (() => {
     return null;
   }
 
+  // Stockfish sometimes finds a forced checkmate and then misses it one move later.
+  // If the winner played the best move, or the loser moved at all, it is still there.
+  function keepMates(nodes) {
+    for (const node of nodes) {
+      if (!node.parent || !node.result || !node.parent.result) continue;
+      const { score, best } = node.parent.result;
+      if (!isMate(score) || score.mate === 0 || node.result.score.winner === score.winner) continue;
+      const winnerMoved = node.parent.position.turn === score.winner;
+      if (winnerMoved && ChessNotation.toUci(node.move) !== best) continue;
+      node.result = {
+        ...node.result,
+        score: { mate: winnerMoved ? score.mate - 1 : score.mate, winner: score.winner },
+      };
+    }
+  }
+
   // What Stockfish thought of the move leading to this node, or null if not known yet.
   function review(node) {
     if (!node.parent || !node.parent.result || !node.result) return null;
@@ -170,6 +186,6 @@ const ChessAnalysis = (() => {
 
   return {
     whiteScore, winPercent, rate, moveAccuracy, gameAccuracy,
-    createTree, uciPosition, finalResult, review, mistakes, lineToSan,
+    createTree, uciPosition, finalResult, keepMates, review, mistakes, lineToSan,
   };
 })();

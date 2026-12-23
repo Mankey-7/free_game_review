@@ -2,7 +2,7 @@
 (() => {
   'use strict';
 
-  const LIMIT = 'nodes 200000'; // how hard to think about each position
+  const LIMIT = 'nodes 400000'; // how hard to think about each position
   const LINE_LENGTH = 8; // moves of best play to show
   const MAX_LISTED = 200;
   const SYMBOLS = { inaccuracy: '?!', mistake: '?', blunder: '??' };
@@ -193,7 +193,7 @@
         waiting[index].result = waiting[index].result || result;
         render();
       });
-      await mine.finished;
+      if (await mine.finished) ChessAnalysis.keepMates(main);
     } catch (error) {
       if (job === mine) showError(error);
     }

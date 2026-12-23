@@ -17,9 +17,22 @@ const Stockfish = (() => {
     if (!score || !moves) return null;
     return {
       score: { [score[1]]: Number(score[2]) },
-      exact: !score[3],
+      bound: score[3] ? score[3].trim().replace('bound', '') : null, // 'lower', 'upper' or null
       line: moves[1].trim().split(' '),
     };
+  }
+
+  // Stockfish can run out of time just after learning that a score is at least or at
+  // most some value. That beats its last exact score if the two disagree.
+  function settleScore(exact, last) {
+    if (!exact) return last.score;
+    const value = ({ cp, mate }) => {
+      if (mate === undefined) return cp;
+      return mate > 0 ? 1e6 - mate : -1e6 - mate;
+    };
+    const change = value(last.score) - value(exact.score);
+    const changed = (last.bound === 'lower' && change > 0) || (last.bound === 'upper' && change < 0);
+    return changed ? last.score : exact.score;
   }
 
   // One engine, answering one question at a time. A new question replaces the last.
@@ -63,8 +76,8 @@ const Stockfish = (() => {
         const info = readInfo(data);
         if (!info) return;
         running.last = info;
-        if (info.exact) running.exact = info;
-        if (info.exact && !running.cancelled && running.onProgress) {
+        if (!info.bound) running.exact = info;
+        if (!info.bound && !running.cancelled && running.onProgress) {
           running.onProgress(toResult(running, info.line[0]));
         }
       } else if (data.startsWith('bestmove')) {
@@ -76,11 +89,9 @@ const Stockfish = (() => {
     }
 
     function toResult({ turn, exact, last }, best) {
-      // The final score is sometimes only a limit, so prefer the last exact one.
-      const info = exact || last;
       const source = [exact, last].find((i) => i && i.line[0] === best);
       return {
-        score: ChessAnalysis.whiteScore(info ? info.score : { cp: 0 }, turn),
+        score: ChessAnalysis.whiteScore(last ? settleScore(exact, last) : { cp: 0 }, turn),
         best,
         line: source ? source.line : [best],
       };
@@ -158,5 +169,5 @@ const Stockfish = (() => {
     };
   }
 
-  return { createEngine, searchAll };
+  return { createEngine, searchAll, settleScore };
 })();

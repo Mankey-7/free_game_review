@@ -430,6 +430,33 @@
     equal(ChessAnalysis.lineToSan(start, ['e2e4', 'e2e4']), ['e4'], 'stops at an impossible move');
   });
 
+  // ---- Reading Stockfish's answers ----
+
+  test('a late warning that a score has changed is used', () => {
+    const settle = (exact, last, bound) => Stockfish.settleScore({ score: exact }, { score: last, bound });
+    equal(settle({ cp: -300 }, { cp: -350 }, 'upper'), { cp: -350 }, 'at most, and lower');
+    equal(settle({ cp: -300 }, { cp: -250 }, 'upper'), { cp: -300 }, 'at most, but higher');
+    equal(settle({ cp: 20 }, { cp: 90 }, 'lower'), { cp: 90 }, 'at least, and higher');
+    equal(settle({ cp: 20 }, { mate: 5 }, 'lower'), { mate: 5 }, 'at least a mate');
+    equal(settle({ mate: 3 }, { cp: 900 }, 'lower'), { mate: 3 }, 'mate beats any lead');
+    equal(settle({ cp: -900 }, { mate: -4 }, 'upper'), { mate: -4 }, 'being mated is worst');
+    equal(Stockfish.settleScore(null, { score: { cp: 5 }, bound: 'lower' }), { cp: 5 }, 'nothing exact');
+  });
+  test('a forced checkmate is not forgotten on the next move', () => {
+    const tree = treeOf('1. e4 e5 2. Nf3 Nc6');
+    const set = (scores, best) => tree.main.forEach((node, i) => {
+      node.result = { score: scores[i], best: best[i], line: [] };
+    });
+    const scores = () => tree.main.map((node) => node.result.score);
+    set([mate('w', 3), { cp: 300 }, { cp: 200 }, { cp: 100 }, { cp: 0 }], ['e2e4', 'a7a6', 'd2d4', 'a7a6', 'a2a3']);
+    ChessAnalysis.keepMates(tree.main);
+    // White plays the best move, Black can't escape, then White misses it.
+    equal(scores(), [mate('w', 3), mate('w', 2), mate('w', 2), { cp: 100 }, { cp: 0 }]);
+    set([{ cp: 0 }, mate('b', 4), mate('b', 2), { cp: 0 }, { cp: 0 }], ['e2e4', 'e7e5', 'd2d4', 'a7a6', 'a2a3']);
+    ChessAnalysis.keepMates(tree.main);
+    equal(scores(), [{ cp: 0 }, mate('b', 4), mate('b', 2), mate('b', 2), { cp: 0 }]);
+  });
+
   // ---- Chess.com ----
 
   // Stands in for the network: replies maps the end of an address to a reply.
