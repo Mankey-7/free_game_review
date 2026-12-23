@@ -6,6 +6,7 @@
   const LINE_LENGTH = 8; // moves of best play to show
   const MAX_LISTED = 200;
   const USERNAME_KEY = 'chess-username';
+  const REPLY_DELAY = 600; // milliseconds before the opponent's reply in practice
   const WALK_STEP = 170; // milliseconds between moves while showing the analysis at work
   // In the order of the summary table. Which of them are bad is up to ChessAnalysis.
   const SYMBOLS = { brilliant: '!!', great: '!', miss: '\u2715', inaccuracy: '?!', mistake: '?', blunder: '??' };
@@ -704,6 +705,8 @@
     practice = {
       nodes: ChessAnalysis.mistakes(tree, [...$('practice-color').value]),
       index: 0, solved: 0, state: 'guess', helped: false,
+      target: null, // the position to find a move in; later ones follow from the first
+      found: 0, // moves found so far from the current mistake
     };
     showPractice();
   }
@@ -724,7 +727,8 @@
       return;
     }
     practice.state = 'guess';
-    current = node.parent;
+    current = practice.target = node.parent;
+    practice.found = 0;
     board.setArrow(null);
     setFlipped(current.position.turn === 'b');
     $('practice-count').textContent = `Position ${index + 1} of ${nodes.length}`;
@@ -742,68 +746,105 @@
     board.reset();
   }
 
+  // Makes sure a position has a result. Resolves to false if a newer question to
+  // Stockfish replaced this one.
+  async function settle(node) {
+    node.result = node.result || ChessAnalysis.finalResult(node.position);
+    if (node.result) return true;
+    engine = engine || Stockfish.createEngine();
+    const result = await engine.search(question(node));
+    if (result) node.result = result;
+    return result !== null;
+  }
+
   async function guess(move) {
     const session = practice;
-    const { nodes, index } = session;
-    const before = nodes[index].parent;
+    const { nodes, index, target: before } = session;
+    // Whether the user is still on this move, rather than having skipped or left.
+    const isCurrent = () => practice === session && session.index === index && session.target === before;
+    const isFirst = before === nodes[index].parent;
     const uci = ChessNotation.toUci(move);
-    if (uci === ChessNotation.toUci(nodes[index].move)) {
+    if (isFirst && uci === ChessNotation.toUci(nodes[index].move)) {
       renderPractice(`${nodes[index].san} was the move played in the game. Try another.`);
       return;
     }
     const tried = tree.add(before, move);
+    const isBest = uci === before.result.best;
     current = tried;
     session.state = 'checking';
-    renderPractice(uci === before.result.best ? '' : `Checking ${tried.san}…`);
-
-    let rating = null;
-    if (uci !== before.result.best) {
-      try {
-        if (!tried.result) tried.result = ChessAnalysis.finalResult(tried.position);
-        if (!tried.result) {
-          engine = engine || Stockfish.createEngine();
-          const result = await engine.search(question(tried));
-          // Null, or a different session or position, means the user has moved on.
-          if (!result || practice !== session || session.index !== index) return;
-          tried.result = result;
+    renderPractice(isBest ? `Correct. ${tried.san} is the best move.` : `Checking ${tried.san}…`);
+    try {
+      if (!isBest) {
+        if (!await settle(tried) || !isCurrent()) return;
+        const rating = ChessAnalysis.rate(before.result.score, tried.result.score, before.position.turn);
+        if (rating) {
+          session.state = 'guess';
+          current = before;
+          renderPractice(`${tried.san} is ${PHRASES[rating]}${isFirst ? ' too' : ''}. Try again.`);
+          return;
         }
-      } catch (error) {
-        engine = null;
-        if (practice !== session || session.index !== index) return;
-        session.state = 'guess';
-        current = before;
-        renderPractice(error.message);
-        return;
       }
-      rating = ChessAnalysis.rate(before.result.score, tried.result.score, before.position.turn);
-    }
-
-    if (rating) {
+      const best = ChessAnalysis.lineToSan(before.position, [before.result.best])[0];
+      const praise = isBest ? `Correct. ${tried.san} is the best move.`
+        : `Good move. ${tried.san} works, and Stockfish's choice was ${best}.`;
+      // Finding the move that was missed is what counts; the rest is follow-up.
+      if (isFirst && !session.helped) session.solved++;
+      session.found++;
+      await playOn(session, tried, praise, isCurrent);
+    } catch (error) {
+      engine = null;
+      if (!isCurrent()) return;
       session.state = 'guess';
       current = before;
-      renderPractice(`${tried.san} is ${PHRASES[rating]} too. Try again.`);
+      renderPractice(error.message);
+    }
+  }
+
+  // Plays the opponent's best reply and asks for the next move, or finishes the
+  // position if enough moves have been found or the game is over.
+  async function playOn(session, tried, praise, isCurrent) {
+    const finish = (text) => {
+      session.state = 'solved';
+      renderPractice(text);
+    };
+    if (session.found >= Number($('practice-depth').value) || ChessEngine.status(tried.position).over) {
+      finish(praise);
       return;
     }
-    if (!session.helped) session.solved++;
-    session.state = 'solved';
-    const best = ChessAnalysis.lineToSan(before.position, [before.result.best])[0];
-    renderPractice(tried.san === best
-      ? `Correct. ${tried.san} is the best move.`
-      : `Good move. ${tried.san} works, and Stockfish's choice was ${best}.`);
+    renderPractice(praise);
+    const pause = new Promise((resolve) => { setTimeout(resolve, REPLY_DELAY); });
+    if (!await settle(tried)) return;
+    await pause;
+    if (!isCurrent()) return;
+    const reply = ChessNotation.fromUci(tried.result.best, ChessEngine.legalMoves(tried.position));
+    const next = tree.add(tried, reply);
+    current = next;
+    renderPractice(praise);
+    if (!await settle(next) || !isCurrent()) return;
+    const replied = `${COLORS[tried.position.turn]} replied ${moveLabel(next)}.`;
+    if (!next.result.best) { // the reply ended the game
+      finish(`${praise} ${replied}`);
+      return;
+    }
+    session.target = next;
+    session.state = 'guess';
+    $('practice-prompt').textContent =
+      `${replied} Find ${COLORS[next.position.turn]}'s next move (${session.found + 1} of ${$('practice-depth').value}).`;
+    renderPractice(praise);
   }
 
   $('hint').addEventListener('click', () => {
-    const { parent } = practice.nodes[practice.index];
-    const best = ChessNotation.fromUci(parent.result.best, ChessEngine.legalMoves(parent.position));
+    const { target } = practice;
+    const best = ChessNotation.fromUci(target.result.best, ChessEngine.legalMoves(target.position));
     practice.helped = true;
     renderPractice(`Try moving the ${NAMES[best.piece.type]} on ${ChessEngine.squareName(best.from)}.`);
   });
   $('answer').addEventListener('click', () => {
-    const { parent } = practice.nodes[practice.index];
+    const { target } = practice;
     practice.helped = true;
     practice.state = 'solved';
-    renderPractice(`Best was ${writeLine(parent.position, parent.result.line)}`);
-    board.setArrow(ChessNotation.fromUci(parent.result.best, ChessEngine.legalMoves(parent.position)));
+    renderPractice(`Best was ${writeLine(target.position, target.result.line)}`);
+    board.setArrow(ChessNotation.fromUci(target.result.best, ChessEngine.legalMoves(target.position)));
   });
   $('next').addEventListener('click', () => {
     practice.index++;
