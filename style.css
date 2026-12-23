@@ -617,6 +617,11 @@ dialog p { margin: 0 0 1rem; }
 }
 #promotion button:hover { background: var(--selected); }
 
+/* iPhones zoom in, and stay zoomed in, when a text box with smaller letters is tapped. */
+@media (pointer: coarse), (max-width: 46rem) {
+  input, select, .panel textarea, #export-text, #import-text { font-size: 1rem; }
+}
+
 /* ---- Narrow screens: panel below the board ---- */
 
 @media (max-width: 46rem) {
@@ -636,4 +641,6 @@ dialog p { margin: 0 0 1rem; }
     grid-template-columns: minmax(0, 1fr);
   }
   .steps, .player { padding-left: 0; }
+  #summary { width: 100%; font-size: 0.875rem; }
+  #summary th, #summary td { padding: 0.1rem 0.15rem; }
 }
