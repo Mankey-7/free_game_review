@@ -357,7 +357,7 @@ const ChessAnalysis = (() => {
     return [...new Set(close.flatMap((node) => [node.parent, node]))].filter((node) => !finalResult(node.position));
   }
 
-  // The moves worth practising by the given colours.
+  // The moves worth practicing by the given colours.
   function mistakes(tree, colors) {
     return tree.main.filter((node) => {
       const result = review(node);

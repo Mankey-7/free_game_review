@@ -33,7 +33,7 @@
   let players = null; // { w: { name, rating, score }, b: ... } once a game is open
   let walkTimer = null;
   let stale = true; // whether the move list, graph and summary need drawing again
-  let playerColor = 'w'; // whose mistakes to practise first
+  let playerColor = 'w'; // whose mistakes to practice first
   let loadNumber = 0; // goes up with each request, so late replies can be ignored
 
   let legal = { position: null, moves: [] }; // the board asks about every square
@@ -675,7 +675,7 @@
     $('export').disabled = job !== null || !complete;
     const none = ChessAnalysis.mistakes(tree, ['w', 'b']).length === 0;
     $('practise').disabled = job !== null || none;
-    $('practise').textContent = complete && none ? 'No mistakes to practise' : 'Practise mistakes';
+    $('practise').textContent = complete && none ? 'No mistakes to practice' : 'Practice mistakes';
   }
 
   // ---- Exporting ----
@@ -707,7 +707,7 @@
     $('export-message').textContent = `Saved as ${link.download}`;
   });
 
-  // ---- Practising mistakes ----
+  // ---- Practicing mistakes ----
 
   $('practise').addEventListener('click', () => {
     const has = (color) => ChessAnalysis.mistakes(tree, [color]).length > 0;
@@ -737,7 +737,7 @@
       practice.state = 'finished';
       $('practice-count').textContent = '';
       $('practice-prompt').textContent = nodes.length === 0
-        ? 'There are no mistakes to practise for this choice.'
+        ? 'There are no mistakes to practice for this choice.'
         : `Finished. You found ${practice.solved} of ${nodes.length} without help.`;
       renderPractice('');
       return;

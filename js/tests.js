@@ -642,7 +642,7 @@
     }
     const { main } = treeOf('1. e4 e5');
     [{ cp: 0 }, { cp: -400 }, { cp: 0 }].forEach((score, i) => { main[i].result = { score, best: 'a2a3', line: [] }; });
-    equal(ChessAnalysis.mistakes({ main }, ['b']).map((n) => n.san), ['e5'], 'misses can be practised');
+    equal(ChessAnalysis.mistakes({ main }, ['b']).map((n) => n.san), ['e5'], 'misses can be practiced');
     equal(ChessAnalysis.mistakes({ main }, ['w']).map((n) => n.san), ['e4']);
   });
   test('only poor moves count as bad', () => {
