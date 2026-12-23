@@ -405,9 +405,9 @@
   });
   test('accuracy of a move', () => {
     near(ChessAnalysis.moveAccuracy(50, 60), 100);
-    near(ChessAnalysis.moveAccuracy(60, 50), 64.6, 0.3);
-    near(ChessAnalysis.moveAccuracy(70, 50), 41, 0.4);
-    near(ChessAnalysis.moveAccuracy(100, 0), 0, 0.01);
+    near(ChessAnalysis.moveAccuracy(60, 50), 40.7, 0.1);
+    near(ChessAnalysis.moveAccuracy(70, 50), 16.5, 0.1);
+    near(ChessAnalysis.moveAccuracy(100, 0), 0, 0.02);
   });
   test('accuracy of a game', () => {
     const accuracy = ChessAnalysis.gameAccuracy;
@@ -419,6 +419,14 @@
     near(accuracy(blunder, 'w').w, 100);
     equal(accuracy(blunder, 'w').b < 80, true, 'Black is marked down');
     near(accuracy(blunder.map((s) => ({ cp: -s.cp })), 'b').b, 100);
+    // One disaster among good moves costs a part of the score, not most of it.
+    const disaster = [...Array(10).fill({ cp: 900 }), ...Array(31).fill({ cp: -900 })];
+    near(accuracy(disaster, 'b').b, 100);
+    near(accuracy(disaster, 'w').b, 100);
+    near(accuracy([...disaster.slice(1)], 'w').w, 87, 1);
+    // Many small slips add up.
+    const slips = Array.from({ length: 21 }, (_, i) => ({ cp: i % 2 ? 0 : 54 }));
+    near(accuracy(slips, 'w').w, 64, 2);
     equal(accuracy([{ cp: 0 }], 'w'), { w: null, b: null }, 'no moves');
     equal(accuracy([{ cp: 0 }, { cp: 0 }], 'w'), { w: 100, b: null }, 'one move');
   });

@@ -17,6 +17,7 @@ const ChessAnalysis = (() => {
   // Points of win chance lost, worst first.
   const CUTOFFS = [[25, 'blunder'], [7.5, 'mistake'], [5, 'inaccuracy']];
   const CLOSE_CALL = 5; // points either side of a blunder that deserve a second look
+  const ACCURACY_DECAY = 0.09; // how fast a move's accuracy falls with each point lost
   const BAD = ['miss', 'inaccuracy', 'mistake', 'blunder'];
 
   // What it takes to earn a good label, in points of win chance unless noted.
@@ -73,37 +74,20 @@ const ChessAnalysis = (() => {
   // ---- Accuracy ----
 
   // Both chances are for the player who moved.
-  function moveAccuracy(before, after) {
-    if (after >= before) return 100;
-    return clamp(103.1668100711649 * Math.exp(-0.04354415386753951 * (before - after)) - 2.166924740191411, 0, 100);
-  }
+  const moveAccuracy = (before, after) => 100 * Math.exp(-ACCURACY_DECAY * Math.max(0, before - after));
 
-  // Takes the score of every position in order. Moves in tense parts of the game
-  // count for more, and the harmonic mean makes single bad moves hurt.
+  // Takes the score of every position in order. Averaging fourth roots makes bad moves
+  // hurt more than a plain average would, without one disaster ruining a good game.
+  // Tuned on 19 games that Chess.com had given accuracy scores.
   function gameAccuracy(scores, startColor) {
-    const chances = scores.map(winPercent);
-    const size = clamp(Math.floor((scores.length - 1) / 10), 2, 8);
-    const spread = (list) => Math.sqrt(mean(list.map((n) => (n - mean(list)) ** 2)));
-
-    const moves = { w: [], b: [] };
-    for (let i = 1; i < chances.length; i++) {
+    const roots = { w: [], b: [] };
+    for (let i = 1; i < scores.length; i++) {
       const color = (i % 2 === 1) === (startColor === 'w') ? 'w' : 'b';
-      const side = (chance) => (color === 'w' ? chance : 100 - chance);
-      const start = Math.max(0, i + 1 - size);
-      moves[color].push({
-        accuracy: moveAccuracy(side(chances[i - 1]), side(chances[i])),
-        weight: clamp(spread(chances.slice(start, start + size)), 0.5, 12),
-      });
+      const accuracy = moveAccuracy(winPercentFor(scores[i - 1], color), winPercentFor(scores[i], color));
+      roots[color].push(Math.max(1, accuracy) ** 0.25);
     }
-
-    const overall = (list) => {
-      if (list.length === 0) return null;
-      const total = list.reduce((sum, m) => sum + m.weight, 0);
-      const weighted = list.reduce((sum, m) => sum + m.accuracy * m.weight, 0) / total;
-      const harmonic = list.length / list.reduce((sum, m) => sum + 1 / Math.max(1, m.accuracy), 0);
-      return (weighted + harmonic) / 2;
-    };
-    return { w: overall(moves.w), b: overall(moves.b) };
+    const overall = (list) => (list.length > 0 ? Math.min(100, mean(list) ** 4) : null);
+    return { w: overall(roots.w), b: overall(roots.b) };
   }
 
   // ---- The tree of moves ----
