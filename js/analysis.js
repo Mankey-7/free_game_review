@@ -16,6 +16,7 @@ const ChessAnalysis = (() => {
   const CP_LIMIT = 1000;
   // Points of win chance lost, worst first.
   const CUTOFFS = [[25, 'blunder'], [7.5, 'mistake'], [5, 'inaccuracy']];
+  const CLOSE_CALL = 5; // points either side of a blunder that deserve a second look
   const BAD = ['miss', 'inaccuracy', 'mistake', 'blunder'];
 
   // What it takes to earn a good label, in points of win chance unless noted.
@@ -344,6 +345,18 @@ const ChessAnalysis = (() => {
     };
   }
 
+  // The positions to look at again, harder, because a move between them only just
+  // counts as a blunder or only just doesn't.
+  function closeCalls(nodes) {
+    const [[blunder]] = CUTOFFS;
+    const close = nodes.filter((node) => {
+      if (!isAnalysed(node) || isBest(node)) return false;
+      const { before, after } = chances(node);
+      return Math.abs(before - after - blunder) <= CLOSE_CALL;
+    });
+    return [...new Set(close.flatMap((node) => [node.parent, node]))].filter((node) => !finalResult(node.position));
+  }
+
   // The moves worth practising by the given colours.
   function mistakes(tree, colors) {
     return tree.main.filter((node) => {
@@ -585,7 +598,7 @@ const ChessAnalysis = (() => {
 
   return {
     whiteScore, winPercent, rate, moveAccuracy, gameAccuracy,
-    createTree, uciPosition, finalResult, keepMates, review, mistakes, lineToSan,
+    createTree, uciPosition, finalResult, keepMates, review, closeCalls, mistakes, lineToSan,
     scoreText, describeScore, writeLine, materialAfter, isSacrifice, isObvious, extraQuestions, explain, whyArrows,
   };
 })();

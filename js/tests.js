@@ -613,6 +613,18 @@
     equal(labelOf(rookMate, { before: mate('w', 1), after: mate('w', 0) }), null, 'a queen is checkmate too');
     equal(labelOf(withFEN('8/2P5/8/8/8/k7/8/2K5 w - - 0 1', 'c8=Q'), { after: 95, queen: 10 }), null, 'a queen promotion');
   });
+  test('close calls are looked at again', () => {
+    const again = (options, pgn = '1. e4 e5') => {
+      const node = judged(pgn, { before: 75, best: false, ...options });
+      return ChessAnalysis.closeCalls([node]).map((n) => (n === node ? 'after' : 'before'));
+    };
+    equal(again({ after: 50.4 }), ['before', 'after'], 'nearly a blunder');
+    equal(again({ after: 45.1 }), ['before', 'after'], 'only just a blunder');
+    equal(again({ after: 55.1 }), [], 'clearly not one');
+    equal(again({ after: 44.9 }), [], 'clearly one');
+    equal(again({ after: 50.4, best: true }), [], 'the best move is never one');
+    equal(again({ after: 45.1 }, withFEN('7k/8/5K2/8/8/8/6Q1/8 w - - 0 1', 'Qg6')), ['before'], 'a stalemate is certain');
+  });
   test('misses', () => {
     for (const pgn of ['1. e4 e5', '1. e4 e5 2. Nf3']) {
       const label = (options) => labelOf(pgn, { best: false, earlier: 50, ...options });

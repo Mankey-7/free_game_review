@@ -3,6 +3,7 @@
   'use strict';
 
   const LIMIT = 'nodes 400000'; // how hard to think about each position
+  const CLOSE_LIMIT = 'nodes 1000000'; // the same, for moves that are hard to judge
   const LINE_LENGTH = 8; // moves of best play to show
   const MAX_LISTED = 200;
   const USERNAME_KEY = 'chess-username';
@@ -24,7 +25,7 @@
   let current = tree.main[0]; // the move being looked at
   let view = 'load'; // 'load', 'review' or 'practice'
   let job = null; // the whole-game analysis while it runs
-  let extra = null; // progress of the extra questions about good moves: { done, total }
+  let extra = null; // progress of the questions after the first pass: { done, total, from, text }
   let engine = null; // for single positions, started when first needed
   let progress = null; // an unfinished result for the current position
   let practice = null;
@@ -331,7 +332,7 @@
       });
       if (finished) {
         ChessAnalysis.keepMates(main);
-        await askExtras(main, run);
+        if (await recheck(main, run)) await askExtras(main, run);
       }
     } catch (error) {
       if (job === mine) showError(error);
@@ -341,6 +342,21 @@
     goTo(main[0]);
   }
 
+  // Looks harder at moves that are nearly blunders, or only just are.
+  async function recheck(main, run) {
+    const nodes = ChessAnalysis.closeCalls(main);
+    if (nodes.length === 0) return true;
+    extra = { done: 0, total: nodes.length, from: 0.8, text: 'Checking close calls again\u2026' };
+    renderProgress();
+    const finished = await run(nodes.map((node) => ({ ...question(node), limit: CLOSE_LIMIT })), (index, result) => {
+      nodes[index].result = result;
+      extra.done++;
+      renderProgress();
+    });
+    if (finished) ChessAnalysis.keepMates(main);
+    return finished;
+  }
+
   // Asks what is needed to tell great and brilliant moves apart from good ones.
   // Each round of answers can lead to a few more questions.
   async function askExtras(nodes, run) {
@@ -348,7 +364,7 @@
       const asked = nodes.flatMap((node) =>
         ChessAnalysis.extraQuestions(node).map((q) => ({ node, ...q })));
       if (asked.length === 0) return;
-      extra = { done: 0, total: asked.length };
+      extra = { done: 0, total: asked.length, from: 0.9, text: 'Looking for great and brilliant moves\u2026' };
       renderProgress();
       const finished = await run(asked, (index, result) => {
         asked[index].node.extra[asked[index].key] = result;
@@ -584,10 +600,10 @@
     const { done, total } = extra ||
       { done: tree.main.filter((node) => node.result).length, total: tree.main.length };
     $('progress-row').hidden = job === null;
-    // The extra questions are quick, so they get the last tenth of the bar.
-    $('progress').value = extra ? 0.9 + 0.1 * (done / total) : 0.9 * (done / total);
+    // The later questions are quicker, so they get the last fifth of the bar.
+    $('progress').value = extra ? extra.from + 0.1 * (done / total) : 0.8 * (done / total);
     $('progress-text').textContent = extra
-      ? 'Looking for great and brilliant moves\u2026' : `Analysing the game: ${done} of ${total} positions`;
+      ? extra.text : `Analysing the game: ${done} of ${total} positions`;
   }
 
   let moveButtons = new Map();
