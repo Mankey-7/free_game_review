@@ -561,6 +561,7 @@
     equal(obvious(MORPHY, 27), false, '14.Rd1');
     equal(obvious(FISCHER), false, '18...Bxc4+');
   });
+  const GREEK_GIFT = withFEN('r1bq1rk1/pppn1ppp/4p3/3pP3/3P4/3B1N2/PPP2PPP/R2QK2R w KQ - 0 1', 'Bxh7+');
   test('sacrifices', () => {
     const sacrifice = (pgn, ply) => {
       const { main } = treeOf(pgn);
@@ -571,7 +572,11 @@
     equal(sacrifice(FISCHER, 34), true, '17...Be6');
     equal(sacrifice(QUEEN_RECAPTURE), true, 'a recapture that loses the queen');
     equal(sacrifice('1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Bxc6'), false, 'an even trade');
-    equal(sacrifice(withFEN('6k1/3q4/p7/8/P7/3B4/8/3RK3 w - - 0 1', 'Bb5')), false, 'taking it would cost the queen');
+    equal(sacrifice(withFEN('6k1/3q4/p7/8/P7/3B4/8/3RK3 w - - 0 1', 'Bb5')), true, 'even if a tactic wins it back');
+    equal(sacrifice(GREEK_GIFT), true, 'a bishop for a pawn');
+    equal(sacrifice(withFEN('4k3/8/8/8/8/2b5/1P6/R3K3 w - - 0 1', 'Ke2')), false, 'a rook the king could not save');
+    equal(sacrifice(withFEN('4k3/7p/1b6/8/8/8/5PPP/B5K1 b - - 0 1', 'h6')), false, 'nothing can be taken');
+    equal(sacrifice(withFEN('3rk3/2P5/8/8/8/8/8/2R3K1 w - - 0 1', 'cxd8=Q+')), false, 'a new queen that is taken cost only a pawn');
     equal(sacrifice(withFEN('6k1/8/2p1p3/3p4/2N1B3/8/8/6K1 w - - 0 1', 'Ne5')), false, 'one piece was lost anyway');
   });
   test('great moves: cut-offs for both colours', () => {
@@ -643,8 +648,10 @@
   test('brilliant sacrifices: cut-offs for both colours', () => {
     for (const [pgn, ply] of [[MORPHY, 31], [FISCHER, 34]]) {
       const label = (options) => labelOf(pgn, { ply, ...options });
-      equal(label({ after: 80, alternative: 74.9 }), 'brilliant', 'no need to be the only good move');
-      equal(label({ after: 80, alternative: 75.1 }), null, 'a safe move was as good');
+      equal(label({ after: 80, alternative: 80 }), 'brilliant', 'no need to be the only good move');
+      equal(label({ after: 80, alternative: 82 }), 'brilliant', 'a quick look can overrate the other move');
+      equal(label({ before: 81, after: 80, alternative: 77.9, best: false }), 'brilliant', 'nearly best');
+      equal(label({ before: 81, after: 80, alternative: 78.1, best: false }), null, 'a safe move was as good');
       equal(label({ after: 50.1, alternative: 45 }), 'brilliant', 'not worse afterwards');
       equal(label({ after: 49.9, alternative: 42 }), null, 'worse afterwards');
       equal(label({ after: 97, alternative: 89.9 }), 'brilliant');
@@ -760,27 +767,11 @@
       "Gives up a knight, and Stockfish finds nothing clearly better.", 'other good moves');
     equal(after(QUEEN_RECAPTURE, 2, good), 'Gives up the queen for a knight, and every other move is much worse.');
   });
-  test('big sacrifices can be brilliant when a safe move is as good', () => {
-    // Fischer's 17...Be6 leaves the queen to be taken.
-    const label = (options, accepted) => {
-      const node = judged(FISCHER, { ply: 34, after: 60, alternative: 60, ...options });
-      if (accepted) node.extra.accepted = accepted;
-      return ChessAnalysis.review(node).rating;
-    };
-    const holds = { score: { cp: -100 }, best: 'a7a6', line: ['a7a6'] };
-    equal(label({}, holds), 'brilliant');
-    equal(label({ alternative: 62 }, holds), 'brilliant', 'a quick look can overrate the other move');
-    equal(label({}), null, 'taking it not checked yet');
-    equal(label({ before: 61, best: false }, holds), null, 'not the first choice');
-    equal(label({ after: 49.9 }, holds), null, 'worse afterwards');
-    equal(label({ after: 95, alternative: 95 }, holds), null, 'already winning');
-    equal(label({}, { score: mate('b', 4), best: null, line: [] }), 'brilliant', 'forces checkmate');
-    // 11...Na4 gives up only a knight, which comes straight back.
-    const knight = judged(FISCHER, { ply: 22, after: 60, alternative: 60 });
-    knight.extra.accepted = { score: { cp: -100 }, best: 'f6e4', line: ['f6e4', 'h2h3', 'e4c5'] };
-    equal(ChessAnalysis.review(knight).rating, null, 'only lent');
-    const [next] = ChessAnalysis.extraQuestions(judged(FISCHER, { ply: 34, after: 60, alternative: 60 }));
-    equal(next.key, 'accepted', 'asks what happens if it is taken');
+  test('a sacrifice leads to one more question', () => {
+    const asks = (options) => ChessAnalysis.extraQuestions(judged(FISCHER, { ply: 34, after: 60, ...options })).map(({ key }) => key);
+    equal(asks({}), ['alternative'], 'how good the other moves were');
+    equal(asks({ alternative: 60 }), ['accepted'], 'what happens if it is taken');
+    equal(asks({ after: 95, alternative: 95 }), [], 'already winning');
   });
   test('arrows show why', () => {
     const name = ({ from, to, kind }) => ChessEngine.squareName(from) + ChessEngine.squareName(to) + ' ' + kind;

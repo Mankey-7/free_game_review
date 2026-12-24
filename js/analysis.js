@@ -32,10 +32,9 @@ const ChessAnalysis = (() => {
   const EXCELLENT = 4; // still a fine move, but not good enough for praise
   const GREAT_LEAD = 9; // over every other move, so each of those would be a mistake
   const PUNISH_LEAD = 6; // the same, for the best answer to an opponent's mistake
-  const BRILLIANT_LEAD = 5; // over every other move, or the sacrifice was for nothing
+  const BRILLIANT_LEAD = 2; // over every other move, unless it was Stockfish's first choice
   const HOLDING = 45; // a good move may not leave you worse off than this
   const SACRIFICE = 2; // in pawns
-  const BIG_SACRIFICE = 3; // in pawns; so bold that a safe move may be just as good
   const ALREADY_WON = 90;
   const QUEEN_WORSE = 10;
   const WINNING = 70;
@@ -205,20 +204,41 @@ const ChessAnalysis = (() => {
     const uci = ChessNotation.toUci(node.move);
     return ChessEngine.legalMoves(node.parent.position).filter((move) => ChessNotation.toUci(move) !== uci);
   };
-  const material = (node) => remember(node, 'material', () => {
-    const { position } = node.parent;
-    return {
-      before: balance(position, position.turn),
-      after: materialAfter(position, node.move),
-      otherwise: Math.max(...otherMoves(node).map((move) => materialAfter(position, move))),
-    };
-  });
+  const leadBefore = (node) => balance(node.parent.position, node.parent.position.turn);
 
-  // Gives up material that another move would have kept.
-  function isSacrifice(node) {
-    const { before, after, otherwise } = material(node);
-    return after <= before - SACRIFICE && otherwise >= after + SACRIFICE;
+  // What the player to move wins by trading on one square, cheapest pieces first.
+  function tradeOn(position, square) {
+    const price = ({ piece }) => (piece.type === 'k' ? Infinity : valueOf(piece));
+    const [take] = ChessEngine.legalMoves(position)
+      .filter((move) => move.captured && move.to === square).sort((a, b) => price(a) - price(b));
+    return take ? Math.max(0, valueOf(take.captured) - tradeOn(ChessEngine.applyMove(position, take), square)) : 0;
   }
+
+  // The most a move lets the opponent take by trading on one square, not counting pawns
+  // left to be taken: { square, net }, where net is what that and the move itself gain.
+  function offer(position, move) {
+    const next = ChessEngine.applyMove(position, move);
+    const gained = valueOf(move.captured) + (move.promotion ? VALUES[move.promotion] - VALUES.p : 0);
+    const targets = new Set(ChessEngine.legalMoves(next)
+      .filter(({ captured }) => captured && captured.type !== 'p').map(({ to }) => to));
+    let worst = { square: null, net: gained };
+    for (const square of targets) {
+      const net = gained - tradeOn(next, square);
+      if (net < worst.net) worst = { square, net };
+    }
+    return worst;
+  }
+  const offerOf = (node) => remember(node, 'offer', () => offer(node.parent.position, node.move));
+
+  // Leaves a piece to be taken that another move would have kept. A tactic may win it
+  // back, but a piece that was lost anyway, or needed to stop a pawn, doesn't count.
+  const isSacrifice = (node) => remember(node, 'sacrifice', () => {
+    const { position } = node.parent;
+    const { net } = offerOf(node);
+    return net <= -SACRIFICE && otherMoves(node).some((move) =>
+      offer(position, move).net >= net + SACRIFICE &&
+      materialAfter(position, move) - leadBefore(node) >= net + SACRIFICE);
+  });
 
   // Moves nobody needs praising for, even when everything else loses: the only legal
   // move, checkmate, and taking back what was just taken.
@@ -289,8 +309,8 @@ const ChessAnalysis = (() => {
     if (isUnderpromotion(node) && underpromotionReason(node)) return 'brilliant';
     if (otherwise === null) return null;
     const paysOff = after >= 50 && otherwise < ALREADY_WON;
-    const isClear = after - otherwise >= BRILLIANT_LEAD;
-    if (paysOff && isSacrifice(node) && (isClear || isBold(node))) return 'brilliant';
+    const isClear = isBest(node) || after - otherwise >= BRILLIANT_LEAD;
+    if (paysOff && isClear && isSacrifice(node)) return 'brilliant';
     const lead = slipBefore(node) ? PUNISH_LEAD : GREAT_LEAD;
     return after - otherwise >= lead && !isObvious(node) ? 'great' : null;
   }
@@ -299,18 +319,6 @@ const ChessAnalysis = (() => {
   function slipBefore(node) {
     const rating = isAnalyzed(node.parent) ? badRating(node.parent) : null;
     return ['mistake', 'blunder'].includes(rating) ? rating : null;
-  }
-
-  // Stockfish's first choice, giving up a piece or more that doesn't soon come back.
-  const mayBeBold = (node) => {
-    const { before, after } = material(node);
-    return isBest(node) && isSacrifice(node) && before - after >= BIG_SACRIFICE;
-  };
-  function isBold(node) {
-    const { accepted } = node.extra;
-    if (!accepted || !mayBeBold(node)) return false;
-    return accepted.score.winner === node.parent.position.turn ||
-      !winsBack(acceptance(node).node.position, accepted.line, material(node).before);
   }
 
   // The opponent's mistake offered a winning chance, and this move gave it back.
@@ -387,12 +395,11 @@ const ChessAnalysis = (() => {
 
   // How the opponent would take what a sacrifice offers: { move, node }.
   const acceptance = (node) => remember(node, 'acceptance', () => {
-    const { position } = node;
-    const best = node.result.best;
-    const worth = (move) => materialAfter(position, move);
-    const [move] = ChessEngine.legalMoves(position).filter((m) => m.captured || m.promotion === 'q')
-      .sort((a, b) => worth(b) - worth(a) ||
-        (ChessNotation.toUci(b) === best) - (ChessNotation.toUci(a) === best) || biggestPrize(a, b));
+    const { position, result } = node;
+    const { square } = offerOf(node);
+    const isBestReply = (move) => ChessNotation.toUci(move) === result.best;
+    const [move] = ChessEngine.legalMoves(position).filter((m) => m.captured && m.to === square)
+      .sort((a, b) => isBestReply(b) - isBestReply(a) || biggestPrize(a, b));
     return { move, node: { parent: node, move, position: ChessEngine.applyMove(position, move) } };
   });
 
@@ -413,9 +420,7 @@ const ChessAnalysis = (() => {
       const hopeful = others.length > 0 && (isSacrifice(node) || !isObvious(node));
       return hopeful ? [ask('alternative', node.parent, others)] : [];
     }
-    const { after, otherwise } = chances(node);
-    const undecided = rating === null && after >= 50 && otherwise < ALREADY_WON && mayBeBold(node);
-    if ((rating === 'brilliant' || undecided) && !isUnderpromotion(node) && !node.extra.accepted) {
+    if (rating === 'brilliant' && !isUnderpromotion(node) && !node.extra.accepted) {
       const taken = acceptance(node).node;
       if (!ChessEngine.status(taken.position).over) return [ask('accepted', taken)];
     }
@@ -459,7 +464,7 @@ const ChessAnalysis = (() => {
     }
 
     // Compare the material at the end of Stockfish's two lines with what there was before.
-    const { before } = material(node);
+    const before = leadBefore(node);
     const kept = leadAfter(position, result.line, color);
     const possible = leadAfter(parent.position, parent.result.line, color);
     const [punished] = playLine(position, result.line.slice(0, 1));
@@ -554,7 +559,7 @@ const ChessAnalysis = (() => {
           ? `${ifTaken}, ${numbered(taken.position, reply.slice(0, -1))} is checkmate.`
           : `${ifTaken}, ${COLORS[color]} can force checkmate in ${score.mate}.`;
       }
-      if (reply && winsBack(taken.position, line, material(node).before)) {
+      if (reply && winsBack(taken.position, line, leadBefore(node))) {
         return `${ifTaken}, ${COLORS[color]} wins the material back, starting with ${numbered(taken.position, reply)}.`;
       }
     }
