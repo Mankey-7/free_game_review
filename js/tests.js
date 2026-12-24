@@ -441,7 +441,7 @@
 
   // ---- The tree of moves ----
 
-  const treeOf = (pgn) => ChessAnalysis.createTree(readOne(pgn));
+  const treeOf = (pgn, ratings) => ChessAnalysis.createTree(readOne(pgn), null, ratings);
 
   test('trying another move leaves the game unchanged', () => {
     const tree = treeOf('1. e4 e5 2. Nf3');
@@ -496,8 +496,8 @@
 
   // The move at this ply (the last one by default), with chances for the player who
   // made it in place of Stockfish's scores. best: it was Stockfish's first choice.
-  function judged(pgn, { ply, before, after, alternative, queen, best = true, earlier = before }) {
-    const { main } = treeOf(pgn);
+  function judged(pgn, { ply, before, after, alternative, queen, best = true, earlier = before, ratings }) {
+    const { main } = treeOf(pgn, ratings);
     const node = main[ply || main.length - 1];
     const color = node.parent.position.turn;
     const result = (score, choice = null) => ({
@@ -657,7 +657,9 @@
       equal(label({ before: 81, after: 80, alternative: 77.9, best: false }), 'brilliant', 'nearly best');
       equal(label({ before: 81, after: 80, alternative: 78.1, best: false }), null, 'a safe move was as good');
       equal(label({ after: 50.1, alternative: 45 }), 'brilliant', 'not worse afterwards');
-      equal(label({ after: 49.9, alternative: 42 }), null, 'worse afterwards');
+      equal(label({ after: 45.1, alternative: 43 }), 'brilliant', 'a little worse, but better than the rest');
+      equal(label({ after: 49, alternative: 47.5 }), null, 'worse, and another move was as good');
+      equal(label({ after: 44.9, alternative: 20 }), null, 'much worse afterwards');
       equal(label({ after: 97, alternative: 89.9 }), 'brilliant');
       equal(label({ after: 50, alternative: 47.9 }), 'brilliant', 'the only way to draw');
       equal(label({ after: 50, alternative: 50 }), null, 'another move draws too');
@@ -674,6 +676,22 @@
     equal(label(mate('w', 1), mate('w', 6)), 'brilliant', 'nothing else is as quick');
     equal(label(mate('w', 1), mate('w', 5)), null, 'another move forces it soon too');
     equal(label(mate('w', 6), 97), null, 'too far away');
+  });
+  test('brilliant sacrifices: newer players need less', () => {
+    for (const [pgn, ply, color] of [[MORPHY, 31, 'w'], [FISCHER, 34, 'b']]) {
+      const label = (rating, options) => labelOf(pgn, { ply, ratings: { [color]: rating }, ...options });
+      const winning = { before: 94, after: 94, alternative: 94.5, best: false };
+      equal(label(1199, winning), 'brilliant', 'already winning, and as good as another move');
+      equal(label(1200, winning), null);
+      equal(label(undefined, winning), null, 'no rating');
+      equal(label(900, { after: 97, alternative: 95.5 }), null, 'winning too easily');
+      equal(label(900, { after: 50, alternative: 50 }), null, 'another move draws too');
+      equal(label(900, { after: 49, alternative: 48 }), null, 'worse afterwards');
+      equal(label(900, { before: 85, after: 80, alternative: 70, best: false }), 'inaccuracy', 'not good enough');
+    }
+    const small = { after: 80, alternative: 79 };
+    equal([900, 1500].map((w) => labelOf(TWO_PAWNS, { ...small, ratings: { w } })), ['brilliant', null], 'a small one');
+    equal(labelOf(TWO_PAWNS, { ...small, ratings: { w: 1500, b: 900 } }), null, "the opponent's rating doesn't matter");
   });
   test('brilliant sacrifices: a small one must be the only good move', () => {
     equal(labelOf(TWO_PAWNS, { after: 80, alternative: 71 }), 'brilliant');

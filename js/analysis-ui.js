@@ -254,12 +254,12 @@
     if (played.moves.length === 0) throw new Error('This game has no moves to analyze.');
     const { White = 'White', Black = 'Black', Date: date, Event: event } = game.headers;
 
-    tree = ChessAnalysis.createTree(played, ChessOpenings);
+    players = readPlayers(game);
+    tree = ChessAnalysis.createTree(played, ChessOpenings, { w: Number(players.w.rating), b: Number(players.b.rating) });
     current = tree.main[0];
     paused = null;
     progress = null;
     playerColor = color;
-    players = readPlayers(game);
     openedGame = game;
     $('players').textContent = `${White} vs ${Black}`;
     $('opening').textContent = ChessAnalysis.openingOf(tree.main[tree.main.length - 1]);

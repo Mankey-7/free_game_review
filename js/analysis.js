@@ -36,6 +36,10 @@ const ChessAnalysis = (() => {
   const HOLDING = 45; // a good move may not leave you worse off than this
   const SACRIFICE = 2; // in pawns
   const ALREADY_WON = 90;
+  // Chess.com is more generous to newer players, without saying how. These two are
+  // our own guess, which fits the reviews we have seen.
+  const NEWER = 1200; // rated below this
+  const EASILY_WON = 95; // takes the place of ALREADY_WON for them
   const QUEEN_WORSE = 10;
   const WINNING = 70;
   const LEVEL = [40, 60];
@@ -102,10 +106,11 @@ const ChessAnalysis = (() => {
 
   // ---- The tree of moves ----
 
-  function makeNode(parent, move, position, inGame, openings) {
+  function makeNode(parent, move, position, inGame, openings, ratings) {
     const isBook = openings !== null && openings.has(position);
-    const node = { parent, move, position, inGame, isBook, opening: isBook ? openings.nameOf(position) : '', san: null, children: [], result: null, extra: {} };
+    const node = { parent, move, position, inGame, isBook, opening: isBook ? openings.nameOf(position) : '', rating: null, san: null, children: [], result: null, extra: {} };
     if (parent) {
+      node.rating = ratings[parent.position.turn] || null; // of the player who moved
       const legal = ChessEngine.legalMoves(parent.position);
       node.san = ChessNotation.toSan(move, legal, ChessEngine.status(position));
       parent.children.push(node);
@@ -116,16 +121,16 @@ const ChessAnalysis = (() => {
   // Takes the output of ChessNotation.playOut. main holds the game's own positions
   // in order; moves tried by the user branch off from them. The first child of a node
   // is the move its line continues with. openings is ChessOpenings, or null to do
-  // without book moves.
-  function createTree({ moves, positions }, openings = null) {
-    const main = [makeNode(null, null, positions[0], true, openings)];
-    moves.forEach((move, i) => main.push(makeNode(main[i], move, positions[i + 1], true, openings)));
+  // without book moves. ratings are the players' own, as { w, b }, if known.
+  function createTree({ moves, positions }, openings = null, ratings = {}) {
+    const main = [makeNode(null, null, positions[0], true, openings, ratings)];
+    moves.forEach((move, i) => main.push(makeNode(main[i], move, positions[i + 1], true, openings, ratings)));
     return {
       main,
       add(parent, move) {
         const uci = ChessNotation.toUci(move);
         return parent.children.find((child) => ChessNotation.toUci(child.move) === uci) ||
-          makeNode(parent, move, ChessEngine.applyMove(parent.position, move), false, openings);
+          makeNode(parent, move, ChessEngine.applyMove(parent.position, move), false, openings, ratings);
       },
       // Takes out a move the user tried, and everything after it.
       remove(node) {
@@ -374,14 +379,16 @@ const ChessAnalysis = (() => {
     const matesSoon = ({ winner, mate }) => winner === node.parent.position.turn && mate <= SHORT_MATE;
     const matters = otherwise < ALREADY_WON ||
       (matesSoon(node.result.score) && !matesSoon(node.extra.alternative.score));
-    const paysOff = after >= 50 && matters;
-    // Giving something up only to draw means nothing if another move draws as well.
-    const onlyDraws = node.result.score.cp === 0;
-    const isClear = (isBest(node) && !onlyDraws) || after - otherwise >= BRILLIANT_LEAD;
-    if (paysOff && isClear && isSacrifice(node)) return 'brilliant';
+    // Giving something up only to draw, or to be a little worse, means nothing if
+    // another move does as well.
+    const isAhead = after > 50 && node.result.score.cp !== 0;
+    const isClear = (isBest(node) && isAhead) || after - otherwise >= BRILLIANT_LEAD;
+    if (matters && isClear && isSacrifice(node)) return 'brilliant';
+    if (node.rating && node.rating < NEWER && after >= 50 && (isAhead || isClear) && otherwise < EASILY_WON &&
+      (isSacrifice(node) || (isSmallSacrifice(node) && !isObvious(node)))) return 'brilliant';
     const lead = slipBefore(node) ? PUNISH_LEAD : GREAT_LEAD;
     if (after - otherwise < lead || isObvious(node)) return null;
-    return paysOff && isSmallSacrifice(node) ? 'brilliant' : 'great';
+    return after >= 50 && matters && isSmallSacrifice(node) ? 'brilliant' : 'great';
   }
 
   // Whether the opponent's last move was a 'mistake' or 'blunder', or null if neither.
