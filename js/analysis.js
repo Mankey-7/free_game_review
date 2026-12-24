@@ -32,7 +32,7 @@ const ChessAnalysis = (() => {
   const EXCELLENT = 4; // still a fine move, but not good enough for praise
   const GREAT_LEAD = 8.5; // over every other move, so each of those would be a mistake
   const PUNISH_LEAD = 6; // the same, for the best answer to an opponent's mistake
-  const BRILLIANT_LEAD = 2; // over every other move, unless it was Stockfish's first choice
+  const BRILLIANT_LEAD = 2; // over every other move, unless it was Stockfish's first choice and more than a draw
   const HOLDING = 45; // a good move may not leave you worse off than this
   const SACRIFICE = 2; // in pawns
   const ALREADY_WON = 90;
@@ -309,7 +309,9 @@ const ChessAnalysis = (() => {
     if (isUnderpromotion(node) && underpromotionReason(node)) return 'brilliant';
     if (otherwise === null) return null;
     const paysOff = after >= 50 && otherwise < ALREADY_WON;
-    const isClear = isBest(node) || after - otherwise >= BRILLIANT_LEAD;
+    // Giving something up only to draw means nothing if another move draws as well.
+    const onlyDraws = node.result.score.cp === 0;
+    const isClear = (isBest(node) && !onlyDraws) || after - otherwise >= BRILLIANT_LEAD;
     if (paysOff && isClear && isSacrifice(node)) return 'brilliant';
     const lead = slipBefore(node) ? PUNISH_LEAD : GREAT_LEAD;
     return after - otherwise >= lead && !isObvious(node) ? 'great' : null;
