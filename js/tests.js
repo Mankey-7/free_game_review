@@ -946,6 +946,192 @@
     equal(ChessExport.toPGN(black, {}, '*').includes('5... Kf7 {[%eval 9.00] best'), true, 'Black to start');
   });
 
+  // ---- The user's own lines ----
+
+  // Plays moves written like "d5 exd5" from a node, and returns the nodes they lead to.
+  function addLine(tree, from, text) {
+    const added = [];
+    for (const san of text.split(' ')) {
+      const parent = added.at(-1) || from;
+      added.push(tree.add(parent, ChessNotation.fromSan(san, ChessEngine.legalMoves(parent.position))));
+    }
+    return added;
+  }
+  const names = (nodes) => nodes.map((node) => node.san);
+  const outline = (lines) => lines.map(({ moves, branches }) => [names(moves).join(' '), ...outline(branches)]);
+
+  test('own lines: each follows the first move tried, and others branch off', () => {
+    const tree = treeOf('1. e4 e5 2. Nf3 Nc6');
+    const [, e4, e5, , end] = tree.main;
+    equal(ChessAnalysis.linesFrom(e4), [], 'the game itself is not one');
+    const [c5, nf3] = addLine(tree, e4, 'c5 Nf3 d6');
+    addLine(tree, e4, 'e6');
+    addLine(tree, nf3, 'Nc6 Bb5');
+    addLine(tree, c5, 'c3 Nf6');
+    addLine(tree, e5, 'Bc4 Nc6');
+    equal(outline(ChessAnalysis.linesFrom(e4)), [['c5 Nf3 d6', ['c3 Nf6'], ['Nc6 Bb5']], ['e6']]);
+    equal(outline(ChessAnalysis.linesFrom(e5)), [['Bc4 Nc6']]);
+    addLine(tree, end, 'Bb5 a6');
+    equal(outline(ChessAnalysis.linesFrom(end)), [['Bb5 a6']], 'after the last move');
+    equal(names(ChessAnalysis.ownMoves(tree)),
+      ['c5', 'Nf3', 'd6', 'c3', 'Nf6', 'Nc6', 'Bb5', 'e6', 'Bc4', 'Nc6', 'Bb5', 'a6'], 'in the order they are listed');
+    equal(names(tree.main), [null, 'e4', 'e5', 'Nf3', 'Nc6'], 'the game is unchanged');
+  });
+  test('own lines: removing one', () => {
+    const tree = treeOf('1. e4 e5');
+    const [start, e4] = tree.main;
+    const [c5, nf3, d6] = addLine(tree, e4, 'c5 Nf3 d6');
+    const [nc6, bb5] = addLine(tree, nf3, 'Nc6 Bb5');
+    const [d4] = addLine(tree, start, 'd4');
+    const { startOfLine } = ChessAnalysis;
+    equal([c5, nf3, d6].map((node) => startOfLine(node).san), ['c5', 'c5', 'c5']);
+    equal([nc6, bb5].map((node) => startOfLine(node).san), ['Nc6', 'Nc6'], 'a branch is a line of its own');
+    equal(startOfLine(d4).san, 'd4');
+    tree.remove(startOfLine(bb5));
+    equal(outline(ChessAnalysis.linesFrom(e4)), [['c5 Nf3 d6']]);
+    tree.remove(startOfLine(d6));
+    equal([ChessAnalysis.linesFrom(e4), names(e4.children)], [[], ['e5']]);
+    equal(names(ChessAnalysis.ownMoves(tree)), ['d4']);
+    equal(addLine(tree, e4, 'c5')[0] === c5, false, 'trying it again starts afresh');
+  });
+  test('own lines: choosing which move one continues with', () => {
+    const tree = treeOf('1. e4 e5');
+    const [, e4, e5] = tree.main;
+    const [c5, nf3] = addLine(tree, e4, 'c5 Nf3');
+    const [e6] = addLine(tree, e4, 'e6');
+    const [c3] = addLine(tree, c5, 'c3');
+    tree.prefer(c3);
+    tree.prefer(e6);
+    equal(outline(ChessAnalysis.linesFrom(e4)), [['e6'], ['c5 c3', ['Nf3']]]);
+    equal(e4.children[0] === e5, true, 'the game always comes first');
+    tree.prefer(e5);
+    equal([e4.children[0] === e5, nf3.parent === c5], [true, true], 'nothing to do for a move of the game');
+  });
+  test('own lines: practicing their mistakes', () => {
+    const tree = treeOf('1. e4 e5 2. Nf3 Nc6');
+    const [start, , e5, nf3] = tree.main;
+    const [d4, d5] = addLine(tree, start, 'd4 d5');
+    const [f3, a6, g4] = addLine(tree, e5, 'f3 a6 g4');
+    const [h3] = addLine(tree, a6, 'h3');
+    const [nf6] = addLine(tree, nf3, 'Nf6');
+    // White's win chance is about 50 at 0, 59 at 100, 68 at 200, and so on.
+    const scores = new Map([[start, 0], [d4, 0], [d5, 300], [f3, -200], [a6, 0], [g4, -400], [h3, -300], [nf6, 300]]);
+    for (const node of [...tree.main, ...ChessAnalysis.ownMoves(tree)]) {
+      node.result = { score: { cp: scores.get(node) || 0 }, best: 'a1a1', line: [] };
+    }
+    tree.main[4].result.score = { cp: 300 };
+    const list = (...options) => names(ChessAnalysis.mistakes(tree, ...options));
+    equal(list(['w', 'b']), ['Nc6'], 'only the game unless asked');
+    // Nf6 would ask for a better move in the same position as Nc6, and h3 in the same as g4.
+    equal(list(['w', 'b'], true), ['Nc6', 'd5', 'f3', 'a6', 'g4']);
+    equal([list(['w'], true), list(['b'], true)], [['f3', 'g4'], ['Nc6', 'd5', 'a6']]);
+    equal([ChessAnalysis.isMistake(h3), ChessAnalysis.isMistake(d4)], [true, false]);
+  });
+  test("own lines: Stockfish's first choice needn't wait for a grade", () => {
+    const tree = treeOf('1. e4 e5');
+    const [d4, d5] = addLine(tree, tree.main[0], 'd4 d5');
+    const { firstReview, isGraded } = ChessAnalysis;
+    equal([firstReview(tree.main[0]), firstReview(d4)], [null, null], 'nothing is known yet');
+    tree.main[0].result = { score: { cp: 30 }, best: 'd2d4', line: [] };
+    equal([firstReview(d4).label, firstReview(d4).isBad, isGraded(d4)], ['best', false, false]);
+    equal(firstReview(tree.main[1]), null, 'another move has to wait');
+    d4.result = { score: { cp: 30 }, best: 'e7e5', line: [] };
+    equal([ChessAnalysis.review(d4).label, isGraded(d4)], ['best', false], 'could still turn out to be great');
+    d4.extra.alternative = { score: { cp: 20 }, best: 'e2e4', line: [] };
+    equal([isGraded(d4), isGraded(d5), isGraded(tree.main[0])], [true, false, false]);
+    const forced = treeOf(withFEN('6k1/8/8/8/8/8/6q1/7K w - - 0 1', 'Kxg2'));
+    forced.main[0].result = { score: { cp: 0 }, best: 'h1g2', line: [] };
+    equal(firstReview(forced.main[1]).label, 'forced');
+    const theory = ChessAnalysis.createTree(readOne('1. e4'), ChessOpenings);
+    theory.main[0].result = { score: { cp: 30 }, best: 'e2e4', line: [] };
+    equal(firstReview(theory.main[1]).label, 'book');
+  });
+
+  // ---- The move list ----
+
+  // A move list outside the page. Labels are set with label(node, name).
+  function moveListOf(tree) {
+    const list = document.createElement('ol');
+    const labels = new Map();
+    const picked = [];
+    const moves = ChessMoveList.create(list, {
+      labelOf: (node) => labels.get(node) || '',
+      badge(name) {
+        const el = document.createElement('i');
+        el.textContent = name;
+        return el;
+      },
+      onPick: (node) => picked.push(node.san),
+    });
+    const buttons = (el) => [...el.querySelectorAll(':scope > .move')].map((button) => button.textContent);
+    const lines = (el) => [...el.querySelectorAll(':scope > .own-lines > .own-line')].map((line) => [buttons(line).join(' '), ...lines(line)]);
+    moves.show(tree);
+    return {
+      list, picked, ...moves,
+      label(node, name) {
+        labels.set(node, name);
+        moves.show(tree);
+      },
+      rows: () => [...list.children].map((row) => (row.matches('.own') ? lines(row) : buttons(row).join(' '))),
+      button: (text) => [...list.querySelectorAll('.move')].find((button) => button.textContent === text),
+    };
+  }
+
+  test('move list: own lines go under the moves they would replace', () => {
+    const tree = treeOf('1. e4 e5 2. Nf3 Nc6 3. Bb5');
+    const [start, e4, e5, , nc6, end] = tree.main;
+    const moves = moveListOf(tree);
+    equal(moves.rows(), ['e4 e5', 'Nf3 Nc6', 'Bb5']);
+    const [c5, nf3] = addLine(tree, e4, 'c5 Nf3 d6');
+    addLine(tree, nf3, 'Nc6 Bb5');
+    addLine(tree, start, 'd4');
+    addLine(tree, nc6, 'Bc4');
+    addLine(tree, end, 'a6 Ba4');
+    moves.show(tree);
+    equal(moves.rows(), [
+      'e4 e5', [['1. d4'], ['1... c5 2. Nf3 d6', ['2... Nc6 3. Bb5']]],
+      'Nf3 Nc6',
+      'Bb5', [['3. Bc4'], ['3... a6 4. Ba4']],
+    ]);
+    tree.remove(c5);
+    moves.show(tree);
+    equal(moves.rows().slice(0, 3), ['e4 e5', [['1. d4']], 'Nf3 Nc6']);
+    addLine(tree, e5, 'f4');
+    moves.show(tree);
+    equal(moves.rows()[3], [['2. f4']]);
+
+    const black = treeOf(withFEN('6k1/8/8/8/8/8/8/K6R b - - 0 5', 'Kf7 Rh7+'));
+    addLine(black, black.main[0], 'Kg7 Rh2');
+    equal(moveListOf(black).rows(), ['Kf7', [['5... Kg7 6. Rh2']], 'Rh7+'], 'Black to start');
+  });
+  test('move list: labels change without drawing the moves again', () => {
+    const tree = treeOf('1. e4 e5');
+    const [, e4, e5] = tree.main;
+    const [c5] = addLine(tree, e4, 'c5');
+    const moves = moveListOf(tree);
+    const [first, second] = [moves.button('e4'), moves.button('1... c5')];
+    moves.label(e4, 'book');
+    moves.label(c5, 'waiting');
+    moves.label(c5, 'best');
+    equal([first.textContent, second.textContent], ['e4 book', '1... c5 best']);
+    equal([moves.list.contains(first), moves.list.contains(second)], [true, true], 'the same buttons');
+    moves.label(c5, '');
+    equal(second.textContent.trim(), '1... c5', 'and can be taken off');
+    second.click();
+    moves.button('e5').click();
+    equal(moves.picked, ['c5', 'e5']);
+    const marked = () => [...moves.list.querySelectorAll('[aria-current]')].map((button) => button.textContent.trim());
+    moves.mark(c5);
+    equal(marked(), ['1... c5']);
+    moves.mark(e5);
+    equal(marked(), ['e5'], 'one at a time');
+    addLine(tree, e5, 'Nf3');
+    moves.show(tree);
+    equal(marked(), ['e5'], 'still marked after new moves');
+    moves.mark(tree.main[0]);
+    equal(marked(), [], 'the starting position has no move');
+  });
+
   // ---- Reading Stockfish's answers ----
 
   test('a late warning that a score has changed is used', () => {

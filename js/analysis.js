@@ -114,8 +114,9 @@ const ChessAnalysis = (() => {
   }
 
   // Takes the output of ChessNotation.playOut. main holds the game's own positions
-  // in order; moves tried by the user branch off from them. openings is ChessOpenings,
-  // or null to do without book moves.
+  // in order; moves tried by the user branch off from them. The first child of a node
+  // is the move its line continues with. openings is ChessOpenings, or null to do
+  // without book moves.
   function createTree({ moves, positions }, openings = null) {
     const main = [makeNode(null, null, positions[0], true, openings)];
     moves.forEach((move, i) => main.push(makeNode(main[i], move, positions[i + 1], true, openings)));
@@ -126,16 +127,53 @@ const ChessAnalysis = (() => {
         return parent.children.find((child) => ChessNotation.toUci(child.move) === uci) ||
           makeNode(parent, move, ChessEngine.applyMove(parent.position, move), false, openings);
       },
+      // Takes out a move the user tried, and everything after it.
+      remove(node) {
+        const { parent } = node;
+        parent.children = parent.children.filter((child) => child !== node);
+      },
+      // Puts a move ahead of the others the user tried in the same position.
+      prefer(node) {
+        const { parent } = node;
+        const place = (child) => (child.inGame ? 0 : child === node ? 1 : 2);
+        parent.children.sort((a, b) => place(a) - place(b));
+      },
     };
+  }
+
+  // Every node from the start of the game to this one.
+  function pathTo(node) {
+    const path = [];
+    for (let step = node; step; step = step.parent) path.unshift(step);
+    return path;
+  }
+
+  // The user's own lines that leave the game after this move, as [{ moves, branches }].
+  const linesFrom = (parent) => parent.children.filter((child) => !child.inGame).map(readLine);
+
+  function readLine(first) {
+    const moves = [];
+    for (let node = first; node; [node] = node.children) moves.push(node);
+    return { moves, branches: moves.flatMap((node) => node.children.slice(1).map(readLine)) };
+  }
+
+  // Every move in the user's own lines, in the order they are listed.
+  function ownMoves({ main }) {
+    const flatten = ({ moves, branches }) => [...moves, ...branches.flatMap(flatten)];
+    return main.flatMap(linesFrom).flatMap(flatten);
+  }
+
+  // The first move of the user's line that this move of theirs belongs to.
+  function startOfLine(node) {
+    const { parent } = node;
+    return parent.inGame || parent.children[0] !== node ? node : startOfLine(parent);
   }
 
   // The whole line of moves, so that Stockfish knows about repeated positions.
   function uciPosition(node) {
-    const moves = [];
-    let start = node;
-    for (; start.parent; start = start.parent) moves.unshift(ChessNotation.toUci(start.move));
+    const [start, ...played] = pathTo(node);
     const fen = `fen ${ChessEngine.toFEN(start.position)}`;
-    return moves.length > 0 ? `${fen} moves ${moves.join(' ')}` : fen;
+    return played.length > 0 ? `${fen} moves ${played.map(({ move }) => ChessNotation.toUci(move)).join(' ')}` : fen;
   }
 
   // The result for a position where the game must stop, or null if play can go on.
@@ -401,6 +439,14 @@ const ChessAnalysis = (() => {
     };
   }
 
+  // Like a review, for a move whose own position Stockfish hasn't looked at yet. Its
+  // first choice is sure to be a good move, though it may turn out to be a great one.
+  function firstReview(node) {
+    if (!node.parent || !node.parent.result || !isBest(node)) return null;
+    const label = node.isBook ? 'book' : otherMoves(node).length === 0 ? 'forced' : 'best';
+    return { rating: null, label, isBad: false, isBest: true, bestSan: node.san };
+  }
+
   // The positions to look at again, harder, because a move between them only just
   // counts as a blunder or only just doesn't.
   function closeCalls(nodes) {
@@ -413,12 +459,20 @@ const ChessAnalysis = (() => {
     return [...new Set(close.flatMap((node) => [node.parent, node]))].filter((node) => !finalResult(node.position));
   }
 
-  // The moves worth practicing by the given colours.
-  function mistakes(tree, colors) {
-    return tree.main.filter((node) => {
-      const result = review(node);
-      return result && result.isBad && result.rating !== 'inaccuracy' &&
-        colors.includes(node.parent.position.turn);
+  // Whether a move is bad enough to be worth practicing.
+  function isMistake(node) {
+    const { isBad, rating } = review(node) || {};
+    return Boolean(isBad) && rating !== 'inaccuracy';
+  }
+
+  // The mistakes by the given colours: those of the game, then any in the user's lines
+  // if asked for. No position comes up twice, as each asks for a better move there.
+  function mistakes(tree, colors, withOwnLines = false) {
+    const seen = new Set();
+    return [...tree.main, ...(withOwnLines ? ownMoves(tree) : [])].filter((node) => {
+      if (!isMistake(node) || !colors.includes(node.parent.position.turn) || seen.has(node.parent)) return false;
+      seen.add(node.parent);
+      return true;
     });
   }
 
@@ -457,6 +511,9 @@ const ChessAnalysis = (() => {
     }
     return [];
   }
+
+  // Whether nothing is left to ask, so that the label is final.
+  const isGraded = (node) => isAnalyzed(node) && extraQuestions(node).length === 0;
 
   // ---- Explanations ----
   // Each says only what the rules or Stockfish have confirmed.
@@ -868,7 +925,8 @@ const ChessAnalysis = (() => {
 
   return {
     whiteScore, winPercent, rate, moveAccuracy, gameAccuracy,
-    createTree, uciPosition, finalResult, keepMates, review, closeCalls, mistakes, lineToSan,
+    createTree, pathTo, linesFrom, ownMoves, startOfLine, uciPosition, finalResult, keepMates,
+    review, firstReview, isGraded, closeCalls, isMistake, mistakes, lineToSan,
     scoreText, describeScore, writeLine, materialAfter, isSacrifice, isObvious, extraQuestions, explain, openingOf, whyArrows, walkthrough,
   };
 })();

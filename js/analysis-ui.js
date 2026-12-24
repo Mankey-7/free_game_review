@@ -9,11 +9,18 @@
   const MORE_GAMES = 20; // how many to find before a search for older games pauses
   const USERNAME_KEY = 'chess-username';
   const REPLY_DELAY = 600; // milliseconds before the opponent's reply in practice
+  const PRAISE_DELAY = 1400; // the same, after a move worth celebrating
+  const TAKE_BACK_DELAY = 1200; // milliseconds that a bad try stays on the board
   const WALK_STEP = 170; // milliseconds between moves while showing the analysis at work
   // Which of them are bad is up to ChessAnalysis.
-  const SYMBOLS = { brilliant: '!!', great: '!', miss: '\u2715', inaccuracy: '?!', mistake: '?', blunder: '??' };
+  const SYMBOLS = {
+    brilliant: '!!', great: '!', best: '\u2605', excellent: '\uD83D\uDC4D', good: '\u2713',
+    forced: '\u2192', book: '\uD83D\uDCD6', miss: '\u2715', inaccuracy: '?!', mistake: '?', blunder: '??',
+    waiting: '\u2026',
+  };
   const PHRASES = {
-    brilliant: 'brilliant', great: 'a great move', miss: 'a missed chance',
+    brilliant: 'brilliant', great: 'a great move', best: 'the best move', excellent: 'an excellent move',
+    good: 'a good move', book: 'a book move', miss: 'a missed chance',
     inaccuracy: 'an inaccuracy', mistake: 'a mistake', blunder: 'a blunder',
   };
   const { COLORS, NAMES } = ChessBoard;
@@ -29,12 +36,13 @@
   let extra = null; // progress of the questions after the first pass: { done, total, from, text }
   let engine = null; // for single positions, started when first needed
   let progress = null; // an unfinished result for the current position
-  let practice = null;
+  let practice = null; // the mistakes being practiced; see startPractice
+  let paused = null; // the same, while the user looks around in the review
   let why = null; // the steps being shown to explain a good move: { steps, index }
   let openedGame = null; // as read from the PGN, for exporting
   let players = null; // { w: { name, rating, score }, b: ... } once a game is open
   let walkTimer = null;
-  let stale = true; // whether the move list, graph and summary need drawing again
+  let stale = true; // whether the graph and summary need drawing again
   let playerColor = 'w'; // whose mistakes to practice first
   let loadNumber = 0; // goes up with each request, so late replies can be ignored
 
@@ -57,6 +65,13 @@
     },
   });
   const graph = ChessGraph.create($('plot'), (index) => goTo(tree.main[index]));
+  const moveList = ChessMoveList.create($('moves'), {
+    labelOf: (node) => (job ? '' : labelOf(node) || (node.inGame ? '' : 'waiting')),
+    badge,
+    onPick(node) {
+      if (!job) goTo(node);
+    },
+  });
 
   function element(name, className, text) {
     const el = document.createElement(name);
@@ -241,6 +256,7 @@
 
     tree = ChessAnalysis.createTree(played, ChessOpenings);
     current = tree.main[0];
+    paused = null;
     progress = null;
     playerColor = color;
     players = readPlayers(game);
@@ -358,6 +374,7 @@
     if (engine) engine.cancel();
     tree = ChessAnalysis.createTree(START);
     current = tree.main[0];
+    paused = null;
     players = null;
     renderPlayers();
     setView('load');
@@ -396,7 +413,7 @@
       if (!job) return;
       current = next;
       board.reset();
-      markCurrentMove();
+      moveList.mark(current);
       walk();
     }, WALK_STEP);
   }
@@ -465,47 +482,70 @@
   }
 
   // Asks one question outside the whole-game analysis. Resolves to null if a newer
-  // question replaced it or Stockfish failed.
-  async function askOne(details) {
+  // question replaced it.
+  async function ask(details) {
+    engine = engine || Stockfish.createEngine();
     try {
-      engine = engine || Stockfish.createEngine();
       return await engine.search(details);
     } catch (error) {
       engine = null;
-      showError(error);
-      return null;
+      throw error;
     }
   }
 
-  // Looks at the current position, and the one before it so the move can be rated.
+  // Makes sure a position has a result, calling onProgress with what is known so far.
+  // Resolves to false if a newer question replaced this one.
+  async function settle(node, onProgress = null) {
+    node.result = node.result || ChessAnalysis.finalResult(node.position);
+    if (!node.result) {
+      const result = await ask({ ...question(node), onProgress });
+      if (!result) return false;
+      node.result = node.result || result;
+    }
+    ChessAnalysis.keepMates(ChessAnalysis.pathTo(node));
+    return true;
+  }
+
+  // Finds out everything that a move's label depends on, calling onChange each time
+  // that may have changed it. Resolves to false if a newer question replaced this.
+  async function grade(node, onChange, onProgress = null) {
+    for (const target of [node, node.parent]) {
+      if (!target || target.result) continue;
+      if (!await settle(target, target === node ? onProgress : null)) return false;
+      ChessAnalysis.keepMates([node]); // the position before may have shown a checkmate
+      onChange();
+    }
+    for (;;) {
+      const [next] = ChessAnalysis.extraQuestions(node);
+      if (!next) return true;
+      const result = await ask(next);
+      if (!result) return false;
+      node.extra[next.key] = result;
+      onChange();
+    }
+  }
+
+  // Grades the current move, then any in the user's lines that they went past too fast.
   async function analyzeCurrent() {
     if (job) return; // it will get to every position
     const node = current;
-    for (const target of [node, node.parent]) {
-      if (!target || target.result) continue;
-      target.result = ChessAnalysis.finalResult(target.position);
-      if (target.result) continue;
-      const result = await askOne({
-        ...question(target),
-        onProgress(partial) {
-          if (target !== current) return;
-          progress = partial;
-          renderPosition();
-        },
+    const onChange = () => {
+      stale = true;
+      board.render(); // the label belongs on it too
+      render();
+    };
+    try {
+      let isDone = await grade(node, onChange, (partial) => {
+        progress = partial;
+        renderPosition();
       });
-      if (!result) return;
-      target.result = target.result || result;
-      stale = true;
-      if (node === current) render();
-    }
-    while (node === current && view === 'review') {
-      const [next] = ChessAnalysis.extraQuestions(node);
-      if (!next) return;
-      const result = await askOne(next);
-      if (!result) return;
-      node.extra[next.key] = result;
-      stale = true;
-      if (node === current) render();
+      while (isDone && node === current && view === 'review') {
+        const next = ChessAnalysis.ownMoves(tree).find((own) => !ChessAnalysis.isGraded(own));
+        if (!next) return;
+        isDone = await grade(next, onChange);
+      }
+    } catch (error) {
+      showError(error);
     }
   }
 
@@ -528,14 +568,24 @@
       showStep({ first: 0, back: why.index - 1, forward: why.index + 1, last }[where]);
       return;
     }
-    const { main } = tree;
-    if (where === 'first') goTo(main[0]);
-    else if (where === 'last') goTo(main[main.length - 1]);
+    if (where === 'first') goTo(tree.main[0]);
+    else if (where === 'last') goTo(endOf(current));
     else if (where === 'back' && current.parent) goTo(current.parent);
-    else if (where === 'forward') {
-      const next = current.inGame ? main[main.indexOf(current) + 1] : current.children[0];
-      if (next) goTo(next);
-    }
+    else if (where === 'forward' && current.children.length > 0) goTo(current.children[0]);
+  }
+
+  // The last move of the game, or of the user's line if this move is in one.
+  function endOf(node) {
+    const last = tree.main[tree.main.length - 1];
+    if (node.inGame && node !== last) return last;
+    let end = node;
+    while (end.children.length > 0) [end] = end.children;
+    return end;
+  }
+
+  // This move if it was played in the game, or else the one that its line starts after.
+  function lastInGame(node) {
+    return node.inGame ? node : lastInGame(node.parent);
   }
   for (const id of ['first', 'back', 'forward', 'last']) $(id).addEventListener('click', () => step(id));
 
@@ -557,10 +607,14 @@
     stopAnalysis();
     goTo(current);
   });
-  $('back-to-game').addEventListener('click', () => {
-    let node = current;
-    while (!node.inGame) node = node.parent;
-    goTo(node);
+  $('back-to-game').addEventListener('click', () => goTo(lastInGame(current)));
+  $('remove-line').addEventListener('click', () => {
+    const first = ChessAnalysis.startOfLine(current);
+    tree.remove(first);
+    const kept = [...tree.main, ...ChessAnalysis.ownMoves(tree)];
+    if (paused && !paused.nodes.every((node) => kept.includes(node))) paused = null;
+    stale = true;
+    goTo(first.parent);
   });
 
   // ---- Showing why a move was good ----
@@ -613,9 +667,10 @@
     setView(view);
     if (view !== 'review') return;
     renderProgress();
+    moveList.show(tree);
+    moveList.mark(current);
     if (stale) {
       stale = false;
-      renderMoves();
       renderSummary();
       points = tree.main.map((node) => {
         const review = ChessAnalysis.review(node);
@@ -626,28 +681,31 @@
         };
       });
     }
-    markCurrentMove();
-    let onGame = current;
-    while (!onGame.inGame) onGame = onGame.parent;
-    graph.show(points, tree.main.indexOf(onGame));
+    graph.show(points, tree.main.indexOf(lastInGame(current)));
   }
 
   let points = [];
 
-  // The label of the current move, for the board to show on it.
+  // The label of the current move, for the board to show on it. In practice only the
+  // user's own tries have one.
   function boardLabel() {
-    if (view !== 'review' || job) return null;
-    const label = labelOf(current);
-    return label && { name: label, symbol: symbolOf(label) };
+    const isShown = view === 'practice' ? current === practice.tried : view === 'review' && !job;
+    const label = isShown && labelOf(current);
+    return label ? { name: label, symbol: SYMBOLS[label] } : null;
   }
 
-  const QUIET_SYMBOLS = {
-    best: '\u2605', excellent: '\uD83D\uDC4D', good: '\u2713', forced: '\u2192', book: '\uD83D\uDCD6',
-  };
-  const symbolOf = (label) => QUIET_SYMBOLS[label] || SYMBOLS[label];
+  // What is known so far about the move leading to this node, or null.
+  const reviewOf = (node) => ChessAnalysis.review(node) || ChessAnalysis.firstReview(node);
   function labelOf(node) {
-    const review = ChessAnalysis.review(node);
+    const review = reviewOf(node);
     return review && review.label;
+  }
+
+  // Finishes a sentence that starts with a move.
+  function verdictOf({ label, isBest }) {
+    if (label === 'forced') return 'was forced. It was the only legal move.';
+    if (label === 'best' && !isBest) return 'is as good as the best move.';
+    return `is ${PHRASES[label]}.`;
   }
 
   const moveLabel = (node) => `${ChessNotation.moveNumber(node.parent.position)} ${node.san}`;
@@ -675,39 +733,23 @@
     else board.setArrow(best);
     renderVerdict(result);
 
-    $('side-line').hidden = current.inGame;
-    if (!current.inGame) {
-      const line = [];
-      for (let node = current; !node.inGame; node = node.parent) line.unshift(node);
-      $('side-moves').replaceChildren('Your line: ', ...line.flatMap((node, i) => {
-        const showNumber = i === 0 || node.parent.position.turn === 'w';
-        return [moveButton(node, showNumber ? moveLabel(node) : node.san), ' '];
-      }));
-    }
-    const atEnd = current === tree.main[tree.main.length - 1];
+    $('back-to-game').hidden = $('remove-line').hidden = current.inGame;
+    $('retry').hidden = job !== null || !ChessAnalysis.isMistake(current);
+    $('try-hint').hidden = job !== null || ChessAnalysis.ownMoves(tree).length > 0;
     $('first').disabled = $('back').disabled = job !== null || !current.parent;
-    $('last').disabled = job !== null || atEnd;
-    $('forward').disabled = job !== null || (current.inGame ? atEnd : current.children.length === 0);
+    $('forward').disabled = $('last').disabled = job !== null || endOf(current) === current;
   }
 
   function renderVerdict(result) {
-    const review = ChessAnalysis.review(current);
+    const review = reviewOf(current);
     const parts = [];
     if (!current.parent) {
       parts.push('Starting position.');
     } else if (!review) {
       parts.push(`${moveLabel(current)}.`, job || engine ? 'Stockfish is thinking…' : '');
-    } else if (review.rating) {
-      parts.push(badge(review.rating), `${moveLabel(current)} is ${PHRASES[review.rating]}.`,
-        review.isBad ? `${review.bestSan} was best.` : '');
-    } else if (review.label === 'book') {
-      parts.push(badge('book'), `${moveLabel(current)} is a book move.`);
-    } else if (review.label === 'forced') {
-      parts.push(badge('forced'), `${moveLabel(current)} was forced. It was the only legal move.`);
-    } else if (review.label === 'best') {
-      parts.push(badge('best'), `${moveLabel(current)} is ${review.isBest ? 'the best move' : 'as good as the best move'}.`);
     } else {
-      parts.push(badge(review.label), `${moveLabel(current)} is ${review.label === 'good' ? 'a good' : 'an excellent'} move.`);
+      parts.push(badge(review.label), `${moveLabel(current)} ${verdictOf(review)}`,
+        review.isBad ? `${review.bestSan} was best.` : '');
     }
     const verdict = parts.filter(Boolean).flatMap((part, i) => (i === 0 ? [part] : [' ', part]));
     if (result && result.score.mate !== undefined) verdict.push(` ${describeScore(result.score)}.`);
@@ -732,18 +774,10 @@
     }
   }
 
-  function badge(rating) {
-    const el = element('span', `badge ${rating}`, symbolOf(rating));
-    el.title = rating;
+  function badge(label) {
+    const el = element('span', `badge ${label}`, SYMBOLS[label]);
+    el.title = label === 'waiting' ? 'not graded yet' : label;
     return el;
-  }
-
-  function moveButton(node, text) {
-    const button = element('button', 'move', text);
-    button.type = 'button';
-    if (node === current) button.setAttribute('aria-current', 'true');
-    button.addEventListener('click', () => { if (!job) goTo(node); });
-    return button;
   }
 
   function renderProgress() {
@@ -754,52 +788,6 @@
     $('progress').value = extra ? extra.from + 0.1 * (done / total) : 0.8 * (done / total);
     $('progress-text').textContent = extra
       ? extra.text : `Analyzing the game: ${done} of ${total} positions`;
-  }
-
-  let moveButtons = new Map();
-  function renderMoves() {
-    const rows = [];
-    moveButtons = new Map();
-    for (const node of tree.main.slice(1)) {
-      const { turn, fullmove } = node.parent.position;
-      if (turn === 'w' || rows.length === 0) {
-        const row = document.createElement('li');
-        row.append(element('span', 'number', `${fullmove}.`));
-        if (turn === 'b') row.append(element('span', 'gap', '…'));
-        rows.push(row);
-      }
-      const button = moveButton(node, node.san);
-      const label = job ? null : labelOf(node);
-      if (label) button.append(' ', badge(label));
-      moveButtons.set(node, button);
-      rows[rows.length - 1].append(button);
-    }
-    const list = $('moves');
-    const { scrollTop } = list;
-    list.replaceChildren(...rows);
-    list.scrollTop = scrollTop;
-  }
-
-  // Follows the current move, but only when it changes.
-  let shownMove = null;
-  function markCurrentMove() {
-    const list = $('moves');
-    const marked = moveButtons.get(current);
-    for (const button of list.querySelectorAll('[aria-current]')) {
-      if (button !== marked) button.removeAttribute('aria-current');
-    }
-    if (marked) marked.setAttribute('aria-current', 'true');
-    if (shownMove === current) return;
-    shownMove = current;
-    if (!marked) {
-      if (!current.parent) list.scrollTop = 0;
-      return;
-    }
-    const box = marked.getBoundingClientRect();
-    const frame = list.getBoundingClientRect();
-    if (box.top < frame.top || box.bottom > frame.bottom) {
-      list.scrollTop += box.top - frame.top - (frame.height - box.height) / 2;
-    }
   }
 
   // In the order of the columns.
@@ -826,9 +814,10 @@
     }));
 
     $('export').disabled = job !== null || !complete;
-    const none = ChessAnalysis.mistakes(tree, ['w', 'b']).length === 0;
+    const none = ChessAnalysis.mistakes(tree, ['w', 'b'], true).length === 0;
     $('practise').disabled = job !== null || none;
-    $('practise').textContent = complete && none ? 'No mistakes to practice' : 'Practice mistakes';
+    $('practise').textContent = paused ? 'Continue practice'
+      : complete && none ? 'No mistakes to practice' : 'Practice mistakes';
   }
 
   // ---- Exporting ----
@@ -863,35 +852,64 @@
   // ---- Practicing mistakes ----
 
   $('practise').addEventListener('click', () => {
-    const has = (color) => ChessAnalysis.mistakes(tree, [color]).length > 0;
+    if (paused) {
+      practice = paused;
+      paused = null;
+      if (practice.state === 'solved') practice.index++;
+      setView('practice');
+      showPractice();
+      return;
+    }
+    const has = (color) => ChessAnalysis.mistakes(tree, [color], $('practice-lines').checked).length > 0;
     $('practice-color').value = has(playerColor) ? playerColor : ChessEngine.opposite(playerColor);
     startPractice();
   });
-  $('practice-color').addEventListener('change', startPractice);
+  for (const id of ['practice-color', 'practice-lines']) $(id).addEventListener('change', () => startPractice());
+  $('retry').addEventListener('click', () => {
+    $('practice-color').value = current.parent.position.turn;
+    if (!current.inGame) $('practice-lines').checked = true;
+    startPractice(current);
+  });
 
-  function startPractice() {
-    setView('practice');
+  // Goes through the mistakes in order, or starts at this one and comes back to those
+  // before it.
+  function startPractice(first = null) {
+    const colors = [...$('practice-color').value];
+    const inGame = ChessAnalysis.mistakes(tree, colors);
+    const all = ChessAnalysis.mistakes(tree, colors, true);
+    let nodes = $('practice-lines').checked ? all : inGame;
+    if (first) {
+      const place = nodes.findIndex((node) => node.parent === first.parent);
+      nodes = [first, ...nodes.slice(place + 1), ...nodes.slice(0, place)];
+    }
+    $('practice-lines-row').hidden = all.length === inGame.length;
+    paused = null;
     practice = {
-      nodes: ChessAnalysis.mistakes(tree, [...$('practice-color').value]),
-      index: 0, solved: 0, state: 'guess', helped: false,
+      nodes, index: 0,
+      state: 'guess', // then 'checking' and 'solved', or 'finished' after the last one
       target: null, // the position to find a move in; later ones follow from the first
       found: 0, // moves found so far from the current mistake
+      tried: null, // the last move tried
+      solved: new Set(), // mistakes put right without help
+      helped: new Set(), // mistakes where help was asked for
+      turn: 0, // goes up with each try, so late answers can be ignored
     };
+    setView('practice');
     showPractice();
   }
 
   // Shows the position before the current mistake, or the final score.
   function showPractice() {
     if (engine) engine.cancel();
-    const { nodes, index } = practice;
+    const { nodes, index, solved } = practice;
     const node = nodes[index];
-    practice.helped = false;
+    practice.turn++;
     if (!node) {
       practice.state = 'finished';
       $('practice-count').textContent = '';
       $('practice-prompt').textContent = nodes.length === 0
         ? 'There are no mistakes to practice for this choice.'
-        : `Finished. You found ${practice.solved} of ${nodes.length} without help.`;
+        : `Finished. You found ${solved.size} of ${nodes.length} without help.`;
       renderPractice('');
       return;
     }
@@ -901,8 +919,9 @@
     board.setArrow(null);
     setFlipped(current.position.turn === 'b');
     $('practice-count').textContent = `Position ${index + 1} of ${nodes.length}`;
+    const mover = COLORS[current.position.turn];
     $('practice-prompt').textContent =
-      `${COLORS[current.position.turn]} played ${moveLabel(node)}, ${PHRASES[ChessAnalysis.review(node).rating]}. Find a better move.`;
+      `${node.inGame ? mover : `In your line, ${mover}`} played ${moveLabel(node)}, ${PHRASES[labelOf(node)]}. Find a better move.`;
     renderPractice('');
   }
 
@@ -912,105 +931,122 @@
     $('hint').disabled = $('answer').disabled = state !== 'guess';
     $('next').hidden = state === 'finished';
     $('next').textContent = state !== 'solved' ? 'Skip' : index + 1 < nodes.length ? 'Next' : 'Finish';
+    $('stop-practice').textContent = state === 'solved' ? 'Explore from here' : 'Back to analysis';
+
+    // The moves made since the mistake was put right, by both sides.
+    const moves = index < nodes.length
+      ? ChessAnalysis.pathTo(current).slice(ChessAnalysis.pathTo(nodes[index].parent).length) : [];
+    const names = ChessMoveList.namesOf(moves);
+    $('practice-line').replaceChildren(...moves.flatMap((node, i) => {
+      const move = element('span', 'graded', `${names[i]} `);
+      move.append(badge(labelOf(node) || 'waiting'));
+      return [move, ' '];
+    }));
     board.reset();
   }
 
-  // Makes sure a position has a result. Resolves to false if a newer question to
-  // Stockfish replaced this one.
-  async function settle(node) {
-    node.result = node.result || ChessAnalysis.finalResult(node.position);
-    if (node.result) return true;
-    engine = engine || Stockfish.createEngine();
-    const result = await engine.search(question(node));
-    if (result) node.result = result;
-    return result !== null;
+  // What to say about a move tried in practice, as far as it has been graded.
+  function describeTry(node) {
+    const review = reviewOf(node);
+    if (!review) return `Checking ${node.san}…`;
+    const verdict = `${node.san} ${verdictOf(review)}`;
+    if (!review.isBad) {
+      const isRight = review.isBest || ['best', 'great', 'brilliant'].includes(review.label);
+      return `${isRight ? 'Correct' : 'Good move'}. ${verdict}${review.isBest ? '' : ` Stockfish's choice was ${review.bestSan}.`}`;
+    }
+    // The reason, unless it gives the answer away.
+    const reason = ChessAnalysis.explain(node);
+    return reason.includes(review.bestSan.replace(/[+#]/g, '')) ? verdict : `${verdict} ${reason}`;
   }
+
+  const pause = (time) => new Promise((resolve) => { setTimeout(resolve, time); });
 
   async function guess(move) {
     const session = practice;
-    const { nodes, index, target: before } = session;
-    // Whether the user is still on this move, rather than having skipped or left.
-    const isCurrent = () => practice === session && session.index === index && session.target === before;
-    const isFirst = before === nodes[index].parent;
-    const uci = ChessNotation.toUci(move);
-    if (isFirst && uci === ChessNotation.toUci(nodes[index].move)) {
-      renderPractice(`${nodes[index].san} was the move played in the game. Try another.`);
+    const mistake = session.nodes[session.index];
+    const before = session.target;
+    if (before === mistake.parent && ChessNotation.toUci(move) === ChessNotation.toUci(mistake.move)) {
+      renderPractice(`${mistake.san} was the move ${mistake.inGame ? 'played in the game' : 'in your line'}. Try another.`);
       return;
     }
+    const turn = ++session.turn;
+    // Whether the user is still on this move, rather than having skipped or left.
+    const isCurrent = () => practice === session && session.turn === turn;
     const tried = tree.add(before, move);
-    const isBest = uci === before.result.best;
-    current = tried;
-    session.state = 'checking';
-    renderPractice(isBest ? `Correct. ${tried.san} is the best move.` : `Checking ${tried.san}…`);
-    try {
-      if (!isBest) {
-        if (!await settle(tried) || !isCurrent()) return;
-        const rating = ChessAnalysis.rate(before.result.score, tried.result.score, before.position.turn);
-        if (rating) {
-          session.state = 'guess';
-          current = before;
-          renderPractice(`${tried.san} is ${PHRASES[rating]}${isFirst ? ' too' : ''}. Try again.`);
-          return;
-        }
-      }
-      const best = ChessAnalysis.lineToSan(before.position, [before.result.best])[0];
-      const praise = isBest ? `Correct. ${tried.san} is the best move.`
-        : `Good move. ${tried.san} works, and Stockfish's choice was ${best}.`;
-      // Finding the move that was missed is what counts; the rest is follow-up.
-      if (isFirst && !session.helped) session.solved++;
-      session.found++;
-      await playOn(session, tried, praise, isCurrent);
-    } catch (error) {
-      engine = null;
-      if (!isCurrent()) return;
+    const update = () => { if (isCurrent()) renderPractice(describeTry(tried)); };
+    const takeBack = (feedback) => {
       session.state = 'guess';
       current = before;
-      renderPractice(error.message);
+      board.setArrow(null);
+      renderPractice(feedback);
+    };
+    current = session.tried = tried;
+    session.state = 'checking';
+    update();
+    try {
+      if (!await grade(tried, update) || !isCurrent()) return;
+      if (ChessAnalysis.review(tried).isBad) {
+        board.setArrows(ChessAnalysis.whyArrows(tried));
+        await pause(TAKE_BACK_DELAY);
+        if (isCurrent()) takeBack(`${describeTry(tried)} Try again.`);
+        return;
+      }
+      // Finding the move that was missed is what counts; the rest is follow-up.
+      if (before === mistake.parent && !session.helped.has(mistake)) session.solved.add(mistake);
+      session.found++;
+      await playOn(session, tried, isCurrent);
+    } catch (error) {
+      if (isCurrent()) takeBack(error.message);
     }
   }
 
   // Plays the opponent's best reply and asks for the next move, or finishes the
   // position if enough moves have been found or the game is over.
-  async function playOn(session, tried, praise, isCurrent) {
-    const finish = (text) => {
+  async function playOn(session, tried, isCurrent) {
+    const praise = describeTry(tried);
+    const finish = (feedback) => {
       session.state = 'solved';
-      renderPractice(text);
+      renderPractice(feedback);
     };
-    if (session.found >= Number($('practice-depth').value) || ChessEngine.status(tried.position).over) {
+    tree.prefer(tried);
+    const depth = Number($('practice-depth').value);
+    if (session.found >= depth || ChessEngine.status(tried.position).over) {
+      finish(`${praise} ${ChessAnalysis.explain(tried)}`.trim());
+      return;
+    }
+    const reply = tree.add(tried, ChessNotation.fromUci(tried.result.best, ChessEngine.legalMoves(tried.position)));
+    const replied = `${COLORS[tried.position.turn]} replied ${moveLabel(reply)}.`;
+    tree.prefer(reply);
+    const showReply = async () => {
+      await pause(['great', 'brilliant'].includes(labelOf(tried)) ? PRAISE_DELAY : REPLY_DELAY);
+      if (!isCurrent()) return;
+      current = reply;
+      $('practice-prompt').textContent = replied;
+      renderPractice(praise);
+    };
+    // Stockfish looks at the next position in the meantime.
+    const [isReady] = await Promise.all([settle(reply), showReply()]);
+    if (!isReady || !isCurrent()) return;
+    if (!reply.result.best) { // the reply ended the game
       finish(praise);
       return;
     }
-    renderPractice(praise);
-    const pause = new Promise((resolve) => { setTimeout(resolve, REPLY_DELAY); });
-    if (!await settle(tried)) return;
-    await pause;
-    if (!isCurrent()) return;
-    const reply = ChessNotation.fromUci(tried.result.best, ChessEngine.legalMoves(tried.position));
-    const next = tree.add(tried, reply);
-    current = next;
-    renderPractice(praise);
-    if (!await settle(next) || !isCurrent()) return;
-    const replied = `${COLORS[tried.position.turn]} replied ${moveLabel(next)}.`;
-    if (!next.result.best) { // the reply ended the game
-      finish(`${praise} ${replied}`);
-      return;
-    }
-    session.target = next;
+    session.target = reply;
     session.state = 'guess';
     $('practice-prompt').textContent =
-      `${replied} Find ${COLORS[next.position.turn]}'s next move (${session.found + 1} of ${$('practice-depth').value}).`;
+      `${replied} Find ${COLORS[reply.position.turn]}'s next move (${session.found + 1} of ${depth}).`;
     renderPractice(praise);
   }
 
   $('hint').addEventListener('click', () => {
-    const { target } = practice;
+    const { target, helped, nodes, index } = practice;
     const best = ChessNotation.fromUci(target.result.best, ChessEngine.legalMoves(target.position));
-    practice.helped = true;
+    helped.add(nodes[index]);
     renderPractice(`Try moving the ${NAMES[best.piece.type]} on ${ChessEngine.squareName(best.from)}.`);
   });
   $('answer').addEventListener('click', () => {
-    const { target } = practice;
-    practice.helped = true;
+    const { target, helped, nodes, index } = practice;
+    helped.add(nodes[index]);
     practice.state = 'solved';
     renderPractice(`Best was ${writeLine(target.position, target.result.line)}`);
     board.setArrow(ChessNotation.fromUci(target.result.best, ChessEngine.legalMoves(target.position)));
@@ -1020,8 +1056,12 @@
     showPractice();
   });
   $('stop-practice').addEventListener('click', () => {
-    const node = practice.nodes[Math.min(practice.index, practice.nodes.length - 1)] || tree.main[0];
+    const { nodes, index, state } = practice;
+    // A solved position stays on the board, to look around from there.
+    const node = state === 'solved' ? current : nodes[Math.min(index, nodes.length - 1)] || tree.main[0];
+    paused = state === 'finished' ? null : practice;
     practice = null;
+    stale = true;
     setView('review');
     goTo(node);
   });

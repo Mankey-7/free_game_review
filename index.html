@@ -114,9 +114,10 @@
         <p id="reason" hidden></p>
         <p id="punished" class="muted" hidden></p>
         <p id="line" class="muted"></p>
-        <div id="side-line" hidden>
-          <span id="side-moves"></span>
-          <button type="button" id="back-to-game">Back to game</button>
+        <div class="links">
+          <button type="button" id="back-to-game" hidden>Back to game</button>
+          <button type="button" id="remove-line" hidden>Remove this line</button>
+          <button type="button" id="retry" hidden>Retry this move</button>
         </div>
         <div class="row"><button type="button" id="show-why" hidden>Show why on the board</button></div>
       </div>
@@ -131,6 +132,7 @@
         </div>
       </div>
 
+      <p id="try-hint" class="muted">Move a piece to try a line of your own. Every move gets graded.</p>
       <ol id="moves" aria-label="Moves"></ol>
 
       <table id="summary">
@@ -184,11 +186,15 @@
           <option>5</option>
         </select>
       </label>
+      <label id="practice-lines-row" class="check">
+        <input type="checkbox" id="practice-lines" checked> Include mistakes in your own lines
+      </label>
       <p id="practice-count" class="muted"></p>
       <div aria-live="polite">
         <p id="practice-prompt"></p>
         <p id="practice-feedback"></p>
       </div>
+      <p id="practice-line"></p>
       <div class="actions">
         <button type="button" id="hint">Hint</button>
         <button type="button" id="answer">Show answer</button>
@@ -231,6 +237,7 @@
   <script src="js/chesscom.js"></script>
   <script src="js/board.js"></script>
   <script src="js/graph.js"></script>
+  <script src="js/move-list.js"></script>
   <script src="js/eval-bar.js"></script>
   <script src="js/analysis-ui.js"></script>
 </body>

@@ -290,13 +290,13 @@ h2 { margin: 0 0 0.75rem; font-size: 1.15rem; }
   border-radius: 6px;
   font-variant-numeric: tabular-nums;
 }
-#moves li {
+#moves > li {
   display: grid;
   grid-template-columns: 2rem 1fr 1fr;
   gap: 0.5rem;
   padding: 0.1rem 0.75rem;
 }
-#moves li.empty { display: block; color: var(--muted); }
+#moves > li.empty { display: block; color: var(--muted); }
 #moves .number { color: var(--muted); }
 #moves .current { font-weight: 700; }
 
@@ -401,7 +401,8 @@ main.analysis {
 @keyframes rise { from { opacity: 0; transform: translateY(8px); } }
 
 .analysis .panel { min-height: calc(var(--board-size) + 7rem); gap: 0.75rem; }
-.analyzing :is(#graph, #comment, #summary, #no-elo, .actions) { display: none; }
+.analysis #moves { min-height: 8rem; }
+.analyzing :is(#graph, #comment, #try-hint, #summary, #no-elo, .actions) { display: none; }
 #progress-text { margin-bottom: 0.25rem; }
 .panel form { margin: 0 0 0.75rem; }
 .panel textarea { display: block; width: 100%; margin: 0.25rem 0 0.5rem; resize: vertical; font-size: 0.875rem; }
@@ -470,8 +471,17 @@ main.analysis {
 #export-dialog { width: min(44rem, 100vw - 2rem); }
 #export-dialog p { margin: 0 0 0.75rem; }
 #export-text { display: block; width: 100%; margin-bottom: 0.75rem; font: 0.8125rem/1.45 Consolas, monospace; resize: vertical; }
-#side-line { margin-top: 0.25rem; }
-#back-to-game { border: 0; padding: 0; background: none; color: var(--accent); font: inherit; text-decoration: underline; cursor: pointer; }
+.links { display: flex; flex-wrap: wrap; gap: 0 1.25rem; }
+.links button { border: 0; padding: 0.25rem 0; background: none; color: var(--accent); font: inherit; text-decoration: underline; cursor: pointer; }
+.links button:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+#try-hint { font-size: 0.875rem; }
+
+/* The user's own lines, under the moves they would replace. */
+#moves > li.own { display: block; padding: 0.1rem 0.75rem 0.4rem 2.5rem; }
+.own-lines { display: grid; gap: 0.25rem; margin: 0; padding: 0; list-style: none; }
+.own-line { padding-left: 0.4rem; border-left: 2px solid var(--muted); font-size: 0.9375rem; }
+.own-line .own-lines { margin-top: 0.15rem; padding-left: 0.5rem; }
+.own-line:has(> [aria-current]) { border-color: var(--accent); }
 
 .badge {
   display: inline-block;
@@ -486,8 +496,8 @@ main.analysis {
 .badge.brilliant { background: var(--brilliant); color: var(--on-good); }
 .badge.great { background: var(--great); color: var(--on-good); }
 .badge.miss { background: var(--miss); color: var(--on-good); }
-.badge:is(.best, .excellent, .good, .forced, .book) { min-width: 0; padding: 0; color: var(--muted); font-weight: 400; }
-.move[aria-current] .badge:is(.best, .good, .forced) { color: inherit; }
+.badge:is(.best, .excellent, .good, .forced, .book, .waiting) { min-width: 0; padding: 0; color: var(--muted); font-weight: 400; }
+.move[aria-current] .badge:is(.best, .good, .forced, .waiting) { color: inherit; }
 .badge.inaccuracy { background: var(--inaccuracy); color: #0b0b0b; }
 .badge.mistake { background: var(--mistake); color: #0b0b0b; }
 .badge.blunder { background: var(--blunder); color: #ffffff; }
@@ -506,6 +516,8 @@ main.analysis {
 #no-elo summary { width: fit-content; cursor: pointer; }
 #no-elo p { margin: 0.35rem 0 0; }
 #practice-feedback { min-height: 4.5rem; margin-top: 0.75rem; font-weight: 600; }
+#practice-line { min-height: 1.5rem; }
+.graded { margin-right: 0.35rem; white-space: nowrap; }
 
 /* ---- Analysis board ---- */
 
@@ -551,7 +563,7 @@ main.analysis {
 .line-score.w { background: #ffffff; color: #1b2a31; }
 .line-score.b { background: #1b2a31; color: #ffffff; }
 .line-moves { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#moves li.switched { display: block; }
+#moves > li.switched { display: block; }
 #tried { font-size: 0.875rem; }
 #copy-message { min-height: 1.5rem; font-size: 0.875rem; overflow-wrap: anywhere; }
 
