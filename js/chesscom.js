@@ -48,32 +48,70 @@ const ChessCom = (() => {
     return [...(player.archives || [])].reverse();
   }
 
+  const isPlayer = (player, username) => player.username.toLowerCase() === username.trim().toLowerCase();
   const describe = (game, username) => ({
     white: game.white.username,
     black: game.black.username,
-    color: game.black.username.toLowerCase() === username.trim().toLowerCase() ? 'b' : 'w',
+    color: isPlayer(game.black, username) ? 'b' : 'w',
+    opponent: (isPlayer(game.black, username) ? game.white : game.black).username,
     result: game.white.result === 'win' ? '1-0' : game.black.result === 'win' ? '0-1' : '½-½',
     date: new Date(game.end_time * 1000),
     time: describeTime(game.time_control, game.time_class),
+    timeClass: game.time_class,
+    timeControl: game.time_control,
     pgn: game.pgn,
   });
 
-  // Newest first. Months are fetched one at a time, because Chess.com can refuse
-  // requests made side by side. request can be replaced for testing.
-  async function recentGames(username, count = 30, request = (...args) => fetch(...args)) {
-    const games = [];
-    const months = (await monthsOf(username, request)).slice(0, MAX_MONTHS);
-    for (const url of months) {
-      if (games.length >= count) break;
-      if (!url.startsWith(API)) continue;
-      const month = await getJson(url, request);
-      for (const game of [...((month && month.games) || [])].reverse()) {
-        if (game.rules !== 'chess' || !game.pgn) continue;
-        games.push(describe(game, username));
-      }
+  // A player's games, newest first, starting with the last month or so. loadMonth adds
+  // the month before those to games. Months are fetched one at a time, because Chess.com
+  // can refuse requests made side by side. request can be replaced for testing.
+  async function findGames(username, { count = 30, request = (...args) => fetch(...args) } = {}) {
+    const months = (await monthsOf(username, request)).filter((url) => url.startsWith(API));
+    let loading = null;
+    const found = {
+      games: [],
+      since: '', // the oldest month looked at, as "2024/01"
+      get hasMore() { return months.length > 0; },
+      loadMonth() {
+        loading = loading || loadNext().finally(() => { loading = null; });
+        return loading;
+      },
+    };
+    async function loadNext() {
+      if (months.length === 0) return;
+      const month = await getJson(months[0], request);
+      found.since = months.shift().split('/').slice(-2).join('/');
+      const games = ((month && month.games) || []).filter((game) => game.rules === 'chess' && game.pgn);
+      found.games.push(...games.reverse().map((game) => describe(game, username)));
     }
-    if (games.length === 0) throw new Error(`"${username.trim()}" has no recent standard chess games.`);
-    return games.slice(0, count);
+    for (let i = 0; i < MAX_MONTHS && found.hasMore && found.games.length < count; i++) await found.loadMonth();
+    if (found.games.length === 0) throw new Error(`"${username.trim()}" has no recent standard chess games.`);
+    return found;
+  }
+
+  // opponent can be part of a name. time is a value from timeControls, or a time class
+  // such as "blitz". Leaving either empty allows everything.
+  function filterGames(games, { opponent = '', time = '' }) {
+    const name = opponent.trim().toLowerCase();
+    return games.filter((game) => game.opponent.toLowerCase().includes(name) &&
+      ['', game.timeClass, `${game.timeClass} ${game.timeControl}`].includes(time));
+  }
+
+  // The time controls among these games, fastest first:
+  // [{ timeClass, controls: [{ value, text }] }].
+  function timeControls(games) {
+    const seconds = (control) => {
+      const [base, extra = 0] = control.split(/[+/]/).map(Number);
+      return control.includes('/') ? extra : base + extra * 40; // a game takes about 40 moves
+    };
+    return ['bullet', 'blitz', 'rapid', 'daily'].map((timeClass) => {
+      const controls = new Set(games.filter((game) => game.timeClass === timeClass).map((game) => game.timeControl));
+      return {
+        timeClass,
+        controls: [...controls].sort((a, b) => seconds(a) - seconds(b))
+          .map((control) => ({ value: `${timeClass} ${control}`, text: describeTime(control) })),
+      };
+    }).filter(({ controls }) => controls.length > 0);
   }
 
   // Reads a link such as https://www.chess.com/game/live/123, with or without extras
@@ -111,5 +149,5 @@ const ChessCom = (() => {
       'A game that has just finished can take a while to appear.');
   }
 
-  return { recentGames, gameByLink, readLink, describeTime };
+  return { findGames, filterGames, timeControls, gameByLink, readLink, describeTime };
 })();

@@ -655,6 +655,8 @@
       equal(label({ after: 50.1, alternative: 45 }), 'brilliant', 'not worse afterwards');
       equal(label({ after: 49.9, alternative: 42 }), null, 'worse afterwards');
       equal(label({ after: 97, alternative: 89.9 }), 'brilliant');
+      equal(label({ after: 50, alternative: 47.9 }), 'brilliant', 'the only way to draw');
+      equal(label({ after: 50, alternative: 50 }), null, 'another move draws too');
       equal(label({ after: 97, alternative: 90.1 }), null, 'already winning');
       equal(label({ before: 85, after: 80, alternative: 70, best: false }), 'inaccuracy', 'not good enough');
       equal(label({ after: 80 }), null, 'other moves not checked yet');
@@ -933,16 +935,59 @@
       '/2024/01': { games: [online('Ann', 'Old')] },
       '/2024/02': { games: [online('Ann', 'First'), online('Ann', 'X', { rules: 'chess960' }), online('Last', 'Ann')] },
     });
-    const games = await ChessCom.recentGames(' Ann ', 10, request);
+    const { games, hasMore } = await ChessCom.findGames(' Ann ', { count: 10, request });
+    equal(hasMore, false);
     equal(games.map((g) => [g.white, g.black, g.color, g.result]),
       [['Last', 'Ann', 'b', '1-0'], ['Ann', 'First', 'w', '1-0'], ['Ann', 'Old', 'w', '1-0']]);
-    equal((await ChessCom.recentGames('ann', 2, request)).length, 2);
+    equal((await ChessCom.findGames('ann', { count: 2, request })).hasMore, true);
     equal(asked.length, 5, 'stops once there are enough games');
+  });
+  await test('Chess.com: older games a month at a time', async () => {
+    const replies = {
+      '/archives': archives,
+      '/2024/01': 500,
+      '/2024/02': { games: [online('Ann', 'New')] },
+    };
+    const found = await ChessCom.findGames('ann', { count: 1, request: fakeSite(replies).request });
+    const names = () => found.games.map((game) => game.black);
+    equal([names(), found.since, found.hasMore], [['New'], '2024/02', true]);
+    let message = '';
+    await found.loadMonth().catch((error) => { message = error.message; });
+    equal([message.includes('500'), found.hasMore, found.since], [true, true, '2024/02'], 'can be tried again');
+    replies['/2024/01'] = { games: [online('Ann', 'Old')] };
+    await Promise.all([found.loadMonth(), found.loadMonth()]); // the second waits for the first
+    equal([names(), found.since, found.hasMore], [['New', 'Old'], '2024/01', false]);
+    await found.loadMonth();
+    equal(names().length, 2, 'nothing left');
+  });
+  await test('Chess.com: games by opponent and time control', async () => {
+    const { request } = fakeSite({
+      '/archives': { archives: [`${site}2024/02`] },
+      '/2024/02': { games: [
+        online('Ann', 'Bobby', { time_control: '1/86400', time_class: 'daily' }),
+        online('Ann', 'Bob_2', { time_control: '180+2', time_class: 'blitz' }),
+        online('Carl', 'Ann', { time_control: '180', time_class: 'blitz' }),
+        online('Ann', 'Annabel'),
+      ] },
+    });
+    const { games } = await ChessCom.findGames('ann', { request });
+    const names = (opponent, time) => ChessCom.filterGames(games, { opponent, time }).map((game) => game.opponent);
+    equal(names('', ''), ['Annabel', 'Carl', 'Bob_2', 'Bobby']);
+    equal(names(' BOB ', ''), ['Bob_2', 'Bobby'], 'part of a name');
+    equal(names('ann', ''), ['Annabel'], "not the player's own name");
+    equal(names('', 'blitz'), ['Carl', 'Bob_2']);
+    equal(names('', 'blitz 180+2'), ['Bob_2']);
+    equal(names('bob', 'daily'), ['Bobby']);
+    equal(ChessCom.timeControls(games), [
+      { timeClass: 'blitz', controls: [{ value: 'blitz 180', text: '3 min' }, { value: 'blitz 180+2', text: '3 min + 2 sec' }] },
+      { timeClass: 'rapid', controls: [{ value: 'rapid 600', text: '10 min' }] },
+      { timeClass: 'daily', controls: [{ value: 'daily 1/86400', text: '1 day per move' }] },
+    ]);
   });
   await test('Chess.com: problems are explained', async () => {
     const problem = async (replies, name = 'ann') => {
       try {
-        await ChessCom.recentGames(name, 10, fakeSite(replies).request);
+        await ChessCom.findGames(name, { request: fakeSite(replies).request });
       } catch (error) {
         return error.message;
       }

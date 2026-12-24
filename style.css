@@ -410,6 +410,9 @@ main.analysis {
 #progress-text { font-size: 0.875rem; font-variant-numeric: tabular-nums; }
 
 #games { flex: 1 1 0px; min-height: 0; margin: 0; padding: 0; overflow-y: auto; list-style: none; }
+#filters .field { flex: 1 1 0; min-width: 0; }
+#filters :is(input, select) { display: block; width: 100%; margin-top: 0.25rem; }
+#filters .actions { margin-top: 0.5rem; }
 #games:not(:empty) { min-height: 12rem; }
 .game { display: flex; flex-direction: column; width: 100%; padding: 0.45rem 0.6rem; border-radius: 6px; }
 .game .muted { font-size: 0.875rem; }

@@ -6,6 +6,7 @@
   const CLOSE_LIMIT = 'nodes 1000000'; // the same, for moves that are hard to judge
   const LINE_LENGTH = 8; // moves of best play to show
   const MAX_LISTED = 200;
+  const MORE_GAMES = 20; // how many to find before a search for older games pauses
   const USERNAME_KEY = 'chess-username';
   const REPLY_DELAY = 600; // milliseconds before the opponent's reply in practice
   const WALK_STEP = 170; // milliseconds between moves while showing the analysis at work
@@ -115,6 +116,88 @@
     }));
   }
 
+  // The games of the player last looked up on Chess.com, or null if something else is listed.
+  let found = null;
+  let isSearching = false; // for older games
+
+  function clearGames() {
+    found = null;
+    isSearching = false;
+    $('filters').hidden = true;
+    listGames([]);
+  }
+
+  const matchingGames = () =>
+    ChessCom.filterGames(found.games, { opponent: $('opponent').value, time: $('time-control').value });
+
+  function renderFound() {
+    const { games, since, hasMore } = found;
+    const matches = matchingGames();
+    const [year, month] = since.split('/');
+    const date = new Date(year, month - 1).toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+    const isFiltered = $('opponent').value.trim() !== '' || $('time-control').value !== '';
+    const count = isFiltered ? `${matches.length} of ${games.length} games match`
+      : games.length === 1 ? '1 game' : `${games.length} games`;
+    showMessage(`${isSearching ? 'Searching\u2026 ' : ''}${count}, going back to ${date}.` +
+      (matches.length > MAX_LISTED ? ` The newest ${MAX_LISTED} are listed.` : ''));
+    $('search-older').hidden = !hasMore && !isSearching;
+    $('search-older').textContent = isSearching ? 'Stop searching' : 'Search older games';
+    listGames(matches.map((game) => ({
+      title: `${game.white} vs ${game.black}`,
+      details: [game.result, game.date.toLocaleDateString(), game.time].join(', '),
+      open: () => attempt(() => openGame(ChessNotation.readPGN(game.pgn)[0], game.color)),
+    })));
+  }
+
+  // Offers the time controls this player has used, keeping the one that was chosen.
+  function renderTimeControls() {
+    const select = $('time-control');
+    const chosen = select.value;
+    select.replaceChildren(new Option('Any', ''), ...ChessCom.timeControls(found.games).map(({ timeClass, controls }) => {
+      const group = document.createElement('optgroup');
+      group.label = timeClass[0].toUpperCase() + timeClass.slice(1);
+      group.append(new Option(`All ${timeClass}`, timeClass), ...controls.map(({ value, text }) => new Option(text, value)));
+      return group;
+    }));
+    select.value = chosen;
+    if (select.selectedIndex < 0) select.value = '';
+  }
+
+  // Goes back a month at a time until there are some more games that match.
+  async function searchOlder() {
+    const search = found;
+    const enough = matchingGames().length + MORE_GAMES;
+    isSearching = true;
+    renderFound();
+    try {
+      while (search.hasMore && isSearching && matchingGames().length < enough) {
+        await search.loadMonth();
+        if (search !== found) return;
+        renderTimeControls();
+        renderFound();
+      }
+      isSearching = false;
+      renderFound();
+    } catch (error) {
+      if (search !== found) return;
+      isSearching = false;
+      renderFound();
+      showMessage(error.message, true);
+    }
+  }
+
+  $('opponent').addEventListener('input', renderFound);
+  $('time-control').addEventListener('change', renderFound);
+  $('filters').addEventListener('submit', (event) => {
+    event.preventDefault();
+    if (isSearching) {
+      isSearching = false;
+      renderFound();
+    } else if (found.hasMore) {
+      searchOlder();
+    }
+  });
+
   // Runs something that may fail because of the game itself, and says why.
   function attempt(run) {
     try {
@@ -127,7 +210,7 @@
   function openPGN(text) {
     if (openPastedLink($('pgn'), text)) return;
     loadNumber++;
-    listGames([]);
+    clearGames();
     showMessage('');
     attempt(() => {
       const games = ChessNotation.readPGN(text);
@@ -162,7 +245,8 @@
     $('opening').textContent = ChessAnalysis.openingOf(tree.main[tree.main.length - 1]);
     $('details').textContent = [game.result === '*' ? null : game.result, date, event]
       .filter((part) => part && !part.startsWith('?')).join(', ');
-    showMessage('');
+    if (found) renderFound(); // ready for choosing another
+    else showMessage('');
     setView('review');
     setFlipped(color === 'b');
     analyzeGame();
@@ -191,18 +275,18 @@
     event.preventDefault();
     if (openPastedLink($('username'), $('username').value)) return;
     const number = ++loadNumber;
-    listGames([]);
+    clearGames();
     showMessage('Fetching games from Chess.com…');
     try {
-      const games = await ChessCom.recentGames($('username').value);
+      const games = await ChessCom.findGames($('username').value);
       if (number !== loadNumber) return;
-      showMessage('Choose a game.');
       rememberUsername($('username').value);
-      listGames(games.map((game) => ({
-        title: `${game.white} vs ${game.black}`,
-        details: [game.result, game.date.toLocaleDateString(), game.time].join(', '),
-        open: () => attempt(() => openGame(ChessNotation.readPGN(game.pgn)[0], game.color)),
-      })));
+      found = games;
+      $('opponent').value = '';
+      $('time-control').value = '';
+      $('filters').hidden = false;
+      renderTimeControls();
+      renderFound();
     } catch (error) {
       if (number === loadNumber) showMessage(error.message, true);
     }
@@ -219,7 +303,7 @@
 
   async function openLink() {
     const number = ++loadNumber;
-    listGames([]);
+    clearGames();
     const link = ChessCom.readLink($('link').value);
     if (!link) {
       showMessage('That isn\u2019t a Chess.com game link. It should look like chess.com/game/live/123456.', true);

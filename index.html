@@ -63,6 +63,18 @@
         </div>
       </form>
 
+      <form id="filters" hidden>
+        <div class="row">
+          <label class="field">Opponent
+            <input id="opponent" type="search" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Any">
+          </label>
+          <label class="field">Time control
+            <select id="time-control"></select>
+          </label>
+        </div>
+        <div class="actions"><button type="submit" id="search-older">Search older games</button></div>
+      </form>
+
       <p id="load-message" role="status"></p>
       <ul id="games" aria-label="Games"></ul>
     </section>
