@@ -575,14 +575,24 @@
   test('great moves: cut-offs for both colours', () => {
     for (const pgn of ['1. e4', '1. e4 e5']) {
       const label = (options) => labelOf(pgn, options);
-      equal(label({ after: 60, alternative: 49.9 }), 'great', 'far better than the rest');
-      equal(label({ after: 60, alternative: 50.1 }), null, 'not far enough');
+      equal(label({ after: 60, alternative: 50.9 }), 'great', 'far better than the rest');
+      equal(label({ after: 60, alternative: 51.1 }), null, 'not far enough');
       equal(label({ after: 45.1, alternative: 10 }), 'great', 'holding on');
       equal(label({ after: 44.9, alternative: 10 }), null, 'still losing');
       equal(label({ before: 61.9, after: 60, alternative: 30, best: false }), 'great', 'nearly best');
       equal(label({ before: 62.1, after: 60, alternative: 30, best: false }), null, 'not near enough');
       equal(label({ after: 60 }), null, 'other moves not checked yet');
     }
+  });
+  test('great moves: making the most of a mistake takes a smaller lead', () => {
+    for (const pgn of ['1. e4 e5', '1. e4 e5 2. Nf3']) {
+      const label = (options) => labelOf(pgn, options);
+      equal(label({ earlier: 52.4, after: 60, alternative: 53.9 }), 'great');
+      equal(label({ earlier: 52.4, after: 60, alternative: 54.1 }), null, 'not far enough');
+      equal(label({ earlier: 52.6, after: 60, alternative: 53.9 }), null, 'only an inaccuracy');
+      equal(label({ earlier: 30, after: 44.9, alternative: 30 }), null, 'still losing');
+    }
+    equal(labelOf('1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Bxc6 dxc6', { earlier: 20, after: 60, alternative: 53 }), null, 'a recapture');
   });
   test('forced moves: only when nothing else is legal', () => {
     const label = (pgn, options) => ChessAnalysis.review(judged(pgn, options)).label;
@@ -634,7 +644,7 @@
       equal(label({ after: 80, alternative: 74.9 }), 'brilliant', 'no need to be the only good move');
       equal(label({ after: 80, alternative: 75.1 }), null, 'a safe move was as good');
       equal(label({ after: 50.1, alternative: 45 }), 'brilliant', 'not worse afterwards');
-      equal(label({ after: 49.9, alternative: 40 }), null, 'worse afterwards');
+      equal(label({ after: 49.9, alternative: 42 }), null, 'worse afterwards');
       equal(label({ after: 97, alternative: 89.9 }), 'brilliant');
       equal(label({ after: 97, alternative: 90.1 }), null, 'already winning');
       equal(label({ before: 85, after: 80, alternative: 70, best: false }), 'inaccuracy', 'not good enough');
@@ -810,7 +820,12 @@
     equal(why('1. e4', 52, 41), 'The only move that keeps the game level. After anything else, Black is better.');
     equal(why('1. e4 e5', 65, 42), 'The only move that keeps the advantage. After anything else, the game is about level.');
     equal(why('1. e4', 50, 20), 'The only move that keeps the game level. After anything else, Black is ahead.');
+    equal(why('1. e4', 90, 75), 'The only move that keeps the whole advantage. Anything else gives away part of it.');
     equal(why('1. e4', 60, 55), '', 'other moves need no explanation');
+    const answer = (after, alternative, earlier) => ChessAnalysis.explain(judged('1. e4 e5', { after, alternative, earlier }));
+    equal(answer(85, 78, 70), "The best answer to White's mistake. Anything else lets White off more lightly.");
+    equal(answer(58, 51, 30), "The best answer to White's blunder. Anything else lets White off more lightly.");
+    equal(answer(75, 55, 50), 'The only move that keeps a winning position. After anything else, the game is about level.');
   });
 
   test('explanations: bad moves', () => {

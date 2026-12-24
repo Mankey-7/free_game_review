@@ -23,7 +23,8 @@ const ChessAnalysis = (() => {
   // What it takes to earn a good label, in points of win chance unless noted.
   const NEARLY_BEST = 2;
   const EXCELLENT = 4; // still a fine move, but not good enough for praise
-  const GREAT_LEAD = 10; // over every other move, so each of those would be a mistake
+  const GREAT_LEAD = 9; // over every other move, so each of those would be a mistake
+  const PUNISH_LEAD = 6; // the same, for the best answer to an opponent's mistake
   const BRILLIANT_LEAD = 5; // over every other move, or the sacrifice was for nothing
   const HOLDING = 45; // a good move may not leave you worse off than this
   const SACRIFICE = 2; // in pawns
@@ -282,7 +283,14 @@ const ChessAnalysis = (() => {
     const paysOff = after >= 50 && otherwise < ALREADY_WON;
     const isClear = after - otherwise >= BRILLIANT_LEAD;
     if (paysOff && isSacrifice(node) && (isClear || isBold(node))) return 'brilliant';
-    return after - otherwise >= GREAT_LEAD && !isObvious(node) ? 'great' : null;
+    const lead = slipBefore(node) ? PUNISH_LEAD : GREAT_LEAD;
+    return after - otherwise >= lead && !isObvious(node) ? 'great' : null;
+  }
+
+  // Whether the opponent's last move was a 'mistake' or 'blunder', or null if neither.
+  function slipBefore(node) {
+    const rating = isAnalyzed(node.parent) ? badRating(node.parent) : null;
+    return ['mistake', 'blunder'].includes(rating) ? rating : null;
   }
 
   // Stockfish's first choice, giving up a piece or more that doesn't soon come back.
@@ -299,11 +307,10 @@ const ChessAnalysis = (() => {
 
   // The opponent's mistake offered a winning chance, and this move gave it back.
   function isMiss(node) {
-    if (!isAnalyzed(node.parent)) return false;
+    if (!slipBefore(node)) return false;
     const { before, after } = chances(node);
     const earlier = 100 - chances(node.parent).before;
-    return ['mistake', 'blunder'].includes(badRating(node.parent)) &&
-      earlier < WINNING && before >= CHANCE &&
+    return earlier < WINNING && before >= CHANCE &&
       after <= Math.max(LEVEL[1], earlier + GIVEN_BACK) && after >= earlier - MUCH_WORSE;
   }
 
@@ -507,6 +514,12 @@ const ChessAnalysis = (() => {
   function explainGreat(node) {
     const { after, otherwise } = chances(node);
     const opponent = COLORS[node.position.turn];
+    const stage = (chance) => [WINNING, LEVEL[1] + 0.01, LEVEL[0]].filter((n) => chance >= n).length;
+    if (stage(after) === stage(otherwise)) { // others keep it too, only less well
+      const slip = slipBefore(node);
+      if (slip) return `The best answer to ${opponent}'s ${slip}. Anything else lets ${opponent} off more lightly.`;
+      if (after > LEVEL[1]) return 'The only move that keeps the whole advantage. Anything else gives away part of it.';
+    }
     const kept = after >= WINNING ? 'a winning position' : after > LEVEL[1] ? 'the advantage' : 'the game level';
     const rest = otherwise < LEVEL[0] ? `After anything else, ${opponent} is ahead.`
       : after <= LEVEL[1] ? `After anything else, ${opponent} is better.`
