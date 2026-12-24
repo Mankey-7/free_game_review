@@ -9,7 +9,7 @@
   const USERNAME_KEY = 'chess-username';
   const REPLY_DELAY = 600; // milliseconds before the opponent's reply in practice
   const WALK_STEP = 170; // milliseconds between moves while showing the analysis at work
-  // In the order of the summary table. Which of them are bad is up to ChessAnalysis.
+  // Which of them are bad is up to ChessAnalysis.
   const SYMBOLS = { brilliant: '!!', great: '!', miss: '\u2715', inaccuracy: '?!', mistake: '?', blunder: '??' };
   const PHRASES = {
     brilliant: 'brilliant', great: 'a great move', miss: 'a missed chance',
@@ -658,15 +658,18 @@
     }
   }
 
+  // In the order of the columns.
+  const COUNTED = ['brilliant', 'great', 'best', 'excellent', 'good', 'miss', 'inaccuracy', 'mistake', 'blunder'];
+
   function renderSummary() {
     const { main } = tree;
     const complete = main.every((node) => node.result);
     const accuracy = complete
       ? ChessAnalysis.gameAccuracy(main.map((node) => node.result.score), main[0].position.turn)
       : { w: null, b: null };
-    const count = (rating, color) => main.filter((node) => {
+    const count = (label, color) => main.filter((node) => {
       const review = ChessAnalysis.review(node);
-      return review && review.rating === rating && node.parent.position.turn === color;
+      return review && review.label === label && node.parent.position.turn === color;
     }).length;
     const percent = (value) => (value === null ? '–' : `${value.toFixed(1)}%`);
     $('summary').tBodies[0].replaceChildren(...['w', 'b'].map((color) => {
@@ -674,7 +677,7 @@
       const heading = element('th', '', COLORS[color]);
       heading.scope = 'row';
       row.append(heading, element('td', '', percent(accuracy[color])),
-        ...Object.keys(SYMBOLS).map((rating) => element('td', '', count(rating, color))));
+        ...COUNTED.map((label) => element('td', '', count(label, color))));
       return row;
     }));
 

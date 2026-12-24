@@ -485,9 +485,12 @@ main.analysis {
 .move { padding: 0.1rem 0.35rem; border-radius: 4px; }
 .move[aria-current] { background: var(--accent); color: var(--on-accent); }
 
-#summary { border-collapse: collapse; font-size: 0.9375rem; }
-#summary th, #summary td { padding: 0.1rem 0.5rem; text-align: right; font-variant-numeric: tabular-nums; }
-#summary tbody th { padding-left: 0; font-weight: 400; text-align: left; }
+/* Even columns that fit a small phone. */
+#summary { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 0.875rem; }
+#summary th, #summary td { padding: 0.1rem 0; text-align: center; font-variant-numeric: tabular-nums; }
+#summary tr > :first-child { width: 2.75rem; }
+#summary tr > :nth-child(2) { width: 4.25rem; }
+#summary tbody th { font-weight: 400; text-align: left; }
 
 #no-elo { max-width: 38rem; color: var(--muted); font-size: 0.875rem; }
 #no-elo summary { width: fit-content; cursor: pointer; }
@@ -645,6 +648,5 @@ dialog p { margin: 0 0 1rem; }
     grid-template-columns: minmax(0, 1fr);
   }
   .steps, .player { padding-left: 0; }
-  #summary { width: 100%; font-size: 0.875rem; }
-  #summary th, #summary td { padding: 0.1rem 0.15rem; }
+  #summary .badge { min-width: 1.25rem; padding: 0; }
 }
