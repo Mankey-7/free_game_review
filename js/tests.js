@@ -562,6 +562,8 @@
     equal(obvious(FISCHER), false, '18...Bxc4+');
   });
   const GREEK_GIFT = withFEN('r1bq1rk1/pppn1ppp/4p3/3pP3/3P4/3B1N2/PPP2PPP/R2QK2R w KQ - 0 1', 'Bxh7+');
+  // From a game where Chess.com called it brilliant.
+  const TWO_PAWNS = withFEN('r1q1k2r/1ppn1ppb/p3p2p/2b1P2P/2BN1BP1/8/PPP1QP2/2KR3R w kq - 0 17', 'Nxe6');
   test('sacrifices', () => {
     const sacrifice = (pgn, ply) => {
       const { main } = treeOf(pgn);
@@ -578,6 +580,7 @@
     equal(sacrifice(withFEN('4k3/7p/1b6/8/8/8/5PPP/B5K1 b - - 0 1', 'h6')), false, 'nothing can be taken');
     equal(sacrifice(withFEN('3rk3/2P5/8/8/8/8/8/2R3K1 w - - 0 1', 'cxd8=Q+')), false, 'a new queen that is taken cost only a pawn');
     equal(sacrifice(withFEN('6k1/8/2p1p3/3p4/2N1B3/8/8/6K1 w - - 0 1', 'Ne5')), false, 'one piece was lost anyway');
+    equal(sacrifice(TWO_PAWNS), false, 'a knight for two pawns is too little by itself');
   });
   test('great moves: cut-offs for both colours', () => {
     for (const pgn of ['1. e4', '1. e4 e5']) {
@@ -663,6 +666,22 @@
     }
     equal(labelOf(QUEEN_RECAPTURE, { after: 80, alternative: 50 }), 'brilliant', 'even when recapturing');
     equal(labelOf(MORPHY, { ply: 31, before: mate('w', 2), after: mate('w', 1), alternative: 75 }), 'brilliant', 'forcing mate');
+  });
+  test('brilliant sacrifices: in a won game, only for a quick checkmate', () => {
+    const label = (after, alternative) => labelOf(MORPHY, { ply: 31, after, alternative });
+    equal(label(mate('w', 1), 97), 'brilliant');
+    equal(label(mate('w', 1), mate('w', 6)), 'brilliant', 'nothing else is as quick');
+    equal(label(mate('w', 1), mate('w', 5)), null, 'another move forces it soon too');
+    equal(label(mate('w', 6), 97), null, 'too far away');
+  });
+  test('brilliant sacrifices: a small one must be the only good move', () => {
+    equal(labelOf(TWO_PAWNS, { after: 80, alternative: 71 }), 'brilliant');
+    equal(labelOf(TWO_PAWNS, { after: 80, alternative: 72 }), null, 'other moves are nearly as good');
+    equal(labelOf(TWO_PAWNS, { after: 97, alternative: 90.1 }), null, 'already winning');
+    equal(labelOf(TWO_PAWNS, { after: 48, alternative: 20 }), 'great', 'worse afterwards');
+    const only = { after: 80, alternative: 50 };
+    equal(labelOf(withFEN('6k1/3n4/3b4/8/3P4/5N2/8/6K1 w - - 0 1', 'Ne5'), only), 'great', 'a trade that loses a pawn');
+    equal(labelOf(withFEN('6k1/8/2p1p3/3p4/2N1B3/8/8/6K1 w - - 0 1', 'Ne5'), only), 'great', 'one piece was lost anyway');
   });
 
   const PROMOTIONS = {

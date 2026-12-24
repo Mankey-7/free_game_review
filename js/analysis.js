@@ -206,12 +206,27 @@ const ChessAnalysis = (() => {
   };
   const leadBefore = (node) => balance(node.parent.position, node.parent.position.turn);
 
+  // The capture on this square by the cheapest piece, if there is one.
+  function cheapestTake(position, square) {
+    const price = ({ piece }) => (piece.type === 'k' ? Infinity : valueOf(piece));
+    return ChessEngine.legalMoves(position)
+      .filter((move) => move.captured && move.to === square).sort((a, b) => price(a) - price(b))[0];
+  }
+
   // What the player to move wins by trading on one square, cheapest pieces first.
   function tradeOn(position, square) {
-    const price = ({ piece }) => (piece.type === 'k' ? Infinity : valueOf(piece));
-    const [take] = ChessEngine.legalMoves(position)
-      .filter((move) => move.captured && move.to === square).sort((a, b) => price(a) - price(b));
+    const take = cheapestTake(position, square);
     return take ? Math.max(0, valueOf(take.captured) - tradeOn(ChessEngine.applyMove(position, take), square)) : 0;
+  }
+
+  // Whether the player to move loses nothing but pawns in that trade.
+  function costsOnlyPawns(position, square) {
+    const take = cheapestTake(position, square);
+    const taken = ChessEngine.applyMove(position, take);
+    if (tradeOn(taken, square) === 0) return true;
+    if (take.piece.type !== 'p') return false;
+    const retaken = ChessEngine.applyMove(taken, cheapestTake(taken, square));
+    return tradeOn(retaken, square) === 0 || costsOnlyPawns(retaken, square);
   }
 
   // The most a move lets the opponent take by trading on one square, not counting pawns
@@ -238,6 +253,15 @@ const ChessAnalysis = (() => {
     return net <= -SACRIFICE && otherMoves(node).some((move) =>
       offer(position, move).net >= net + SACRIFICE &&
       materialAfter(position, move) - leadBefore(node) >= net + SACRIFICE);
+  });
+
+  // Gives up a piece for pawns, even two of them, when another move would have left
+  // nothing to take. Only worth praising if every other move is much worse.
+  const isSmallSacrifice = (node) => remember(node, 'small sacrifice', () => {
+    const { position } = node.parent;
+    const { square, net } = offerOf(node);
+    return net < 0 && costsOnlyPawns(node.position, square) && otherMoves(node).some((move) =>
+      offer(position, move).net >= 0 && materialAfter(position, move) - leadBefore(node) > net);
   });
 
   // Moves nobody needs praising for, even when everything else loses: the only legal
@@ -308,13 +332,18 @@ const ChessAnalysis = (() => {
     if (after < HOLDING || !isSound(node)) return null;
     if (isUnderpromotion(node) && underpromotionReason(node)) return 'brilliant';
     if (otherwise === null) return null;
-    const paysOff = after >= 50 && otherwise < ALREADY_WON;
+    // In a won game, only a quick checkmate that no other move brings is worth praising.
+    const matesSoon = ({ winner, mate }) => winner === node.parent.position.turn && mate <= SHORT_MATE;
+    const matters = otherwise < ALREADY_WON ||
+      (matesSoon(node.result.score) && !matesSoon(node.extra.alternative.score));
+    const paysOff = after >= 50 && matters;
     // Giving something up only to draw means nothing if another move draws as well.
     const onlyDraws = node.result.score.cp === 0;
     const isClear = (isBest(node) && !onlyDraws) || after - otherwise >= BRILLIANT_LEAD;
     if (paysOff && isClear && isSacrifice(node)) return 'brilliant';
     const lead = slipBefore(node) ? PUNISH_LEAD : GREAT_LEAD;
-    return after - otherwise >= lead && !isObvious(node) ? 'great' : null;
+    if (after - otherwise < lead || isObvious(node)) return null;
+    return paysOff && isSmallSacrifice(node) ? 'brilliant' : 'great';
   }
 
   // Whether the opponent's last move was a 'mistake' or 'blunder', or null if neither.
