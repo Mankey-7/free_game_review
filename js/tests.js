@@ -582,8 +582,8 @@
   test('great moves: cut-offs for both colours', () => {
     for (const pgn of ['1. e4', '1. e4 e5']) {
       const label = (options) => labelOf(pgn, options);
-      equal(label({ after: 60, alternative: 50.9 }), 'great', 'far better than the rest');
-      equal(label({ after: 60, alternative: 51.1 }), null, 'not far enough');
+      equal(label({ after: 60, alternative: 51.4 }), 'great', 'far better than the rest');
+      equal(label({ after: 60, alternative: 51.6 }), null, 'not far enough');
       equal(label({ after: 45.1, alternative: 10 }), 'great', 'holding on');
       equal(label({ after: 44.9, alternative: 10 }), null, 'still losing');
       equal(label({ before: 61.9, after: 60, alternative: 30, best: false }), 'great', 'nearly best');

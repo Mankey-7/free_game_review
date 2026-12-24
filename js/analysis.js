@@ -30,7 +30,7 @@ const ChessAnalysis = (() => {
   // What it takes to earn a good label, in points of win chance unless noted.
   const NEARLY_BEST = 2;
   const EXCELLENT = 4; // still a fine move, but not good enough for praise
-  const GREAT_LEAD = 9; // over every other move, so each of those would be a mistake
+  const GREAT_LEAD = 8.5; // over every other move, so each of those would be a mistake
   const PUNISH_LEAD = 6; // the same, for the best answer to an opponent's mistake
   const BRILLIANT_LEAD = 2; // over every other move, unless it was Stockfish's first choice
   const HOLDING = 45; // a good move may not leave you worse off than this
