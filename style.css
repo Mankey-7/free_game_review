@@ -315,7 +315,8 @@ button.move, button.game { border: 0; background: none; color: inherit; font: in
 }
 .actions button:hover:not(:disabled),
 .row button:hover:not(:disabled) { border-color: var(--accent); }
-.actions button:disabled { opacity: 0.5; cursor: default; }
+.actions button:disabled,
+.row button:disabled { opacity: 0.5; cursor: default; }
 .actions button.primary,
 .row button.primary {
   background: var(--accent);
@@ -458,7 +459,11 @@ main.analysis {
 }
 
 /* Tall enough that the panel doesn't jump as the text changes. */
-#comment { min-height: 5rem; }
+#comment, #why { min-height: 5rem; }
+#why { padding: 0.75rem; border: 1px solid var(--accent); border-radius: 6px; }
+#show-why { margin-top: 0.5rem; }
+#why-text { min-height: 4.5em; margin-top: 0; }
+#why .row button { flex: 1; }
 #line, #punished { font-size: 0.875rem; }
 #export-dialog { width: min(44rem, 100vw - 2rem); }
 #export-dialog p { margin: 0 0 0.75rem; }
@@ -635,6 +640,8 @@ dialog p { margin: 0 0 1rem; }
 /* ---- Narrow screens: panel below the board ---- */
 
 @media (max-width: 46rem) {
+  /* Keeps the steps of an explanation next to the board. */
+  #review-view:has(#why:not([hidden])) :is(header, #graph) { display: none; }
   main {
     --board-size: calc(100vw - 1.5rem);
     grid-template-columns: var(--board-size);

@@ -118,6 +118,17 @@
           <span id="side-moves"></span>
           <button type="button" id="back-to-game">Back to game</button>
         </div>
+        <div class="row"><button type="button" id="show-why" hidden>Show why on the board</button></div>
+      </div>
+
+      <div id="why" role="group" aria-label="Why it was a good move" hidden>
+        <p id="why-text" aria-live="polite"></p>
+        <p id="why-count" class="muted"></p>
+        <div class="row">
+          <button type="button" id="why-back">Back</button>
+          <button type="button" id="why-next">Next</button>
+          <button type="button" id="why-done">Got it</button>
+        </div>
       </div>
 
       <ol id="moves" aria-label="Moves"></ol>

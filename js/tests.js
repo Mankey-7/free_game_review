@@ -490,6 +490,7 @@
   const MORPHY = '1. e4 e5 2. Nf3 d6 3. d4 Bg4 4. dxe5 Bxf3 5. Qxf3 dxe5 6. Bc4 Nf6 7. Qb3 Qe7 8. Nc3 c6 9. Bg5 b5 10. Nxb5 cxb5 11. Bxb5+ Nbd7 12. O-O-O Rd8 13. Rxd7 Rxd7 14. Rd1 Qe6 15. Bxd7+ Nxd7 16. Qb8+ Nxb8 17. Rd8#';
   const FISCHER = '1. Nf3 Nf6 2. c4 g6 3. Nc3 Bg7 4. d4 O-O 5. Bf4 d5 6. Qb3 dxc4 7. Qxc4 c6 8. e4 Nbd7 9. Rd1 Nb6 10. Qc5 Bg4 11. Bg5 Na4 12. Qa3 Nxc3 13. bxc3 Nxe4 14. Bxe7 Qb6 15. Bc4 Nxc3 16. Bc5 Rfe8+ 17. Kf1 Be6 18. Bxb6 Bxc4+';
   const withFEN = (fen, line) => `[SetUp "1"]\n[FEN "${fen}"]\n\n${line}`;
+  const STALEMATE_TRICK = withFEN('k7/6K1/1Q6/8/8/8/8/7r b - - 0 1', 'Rh8');
   const ONE_RETREAT = withFEN('6k1/6b1/8/8/p7/8/8/N6K w - - 0 1', 'Nc2');
   const QUEEN_RECAPTURE = withFEN('6k1/8/4pn2/3P4/8/8/8/3Q2K1 b - - 0 1', 'Nxd5 Qxd5');
 
@@ -787,12 +788,18 @@
     equal(after(FISCHER, 22, { after: 80, alternative: 74 }),
       "Gives up a knight, and Stockfish finds nothing clearly better.", 'other good moves');
     equal(after(QUEEN_RECAPTURE, 2, good), 'Gives up the queen for a knight, and every other move is much worse.');
+    equal(after(STALEMATE_TRICK, 1, { after: 50, alternative: 5 }), "Gives up a rook. If White takes it, it's stalemate, so the game is a draw.");
   });
   test('a sacrifice leads to one more question', () => {
     const asks = (options) => ChessAnalysis.extraQuestions(judged(FISCHER, { ply: 34, after: 60, ...options })).map(({ key }) => key);
     equal(asks({}), ['alternative'], 'how good the other moves were');
     equal(asks({ alternative: 60 }), ['accepted'], 'what happens if it is taken');
     equal(asks({ after: 95, alternative: 95 }), [], 'already winning');
+    // A knight would do no better than a queen here, but the rook is left to be taken.
+    const node = judged(withFEN('8/4P1bk/8/8/8/8/8/R5K1 w - - 0 1', 'e8=N'), { after: 80, alternative: 50, queen: 75 });
+    equal(ChessAnalysis.review(node).rating, 'brilliant', 'a promotion that is also a sacrifice');
+    equal(ChessAnalysis.walkthrough(node), [], 'nothing to show until it is answered');
+    equal(ChessAnalysis.extraQuestions(node).map(({ key }) => key), ['accepted']);
   });
   test('arrows show why', () => {
     const name = ({ from, to, kind }) => ChessEngine.squareName(from) + ChessEngine.squareName(to) + ' ' + kind;
@@ -812,6 +819,51 @@
     equal(why('1. e4 e5 2. Nf3 Nc6 3. Ng5', poor, ['d8g5', 'a2a3', 'a7a6']), ['d8g5 danger'], 'a quiet follow-up');
     equal(why('1. e4 e5', { before: 60, after: 53, best: false }, ['g1f3']), [], 'an inaccuracy');
     equal(why('1. e4', { after: 60, alternative: 10 }), [], 'a great move');
+  });
+  test('showing why on the board', () => {
+    const show = (pgn, options, { line, other, accepted } = {}) => {
+      const node = judged(pgn, options);
+      if (line) node.result.line = line;
+      if (other) node.extra.alternative.line = other;
+      if (accepted) node.extra.accepted = accepted;
+      const steps = ChessAnalysis.walkthrough(node);
+      // Each step's position must follow from its move.
+      equal(steps.every(({ position, move }) => position.board[move.to] && !position.board[move.from]), true, 'moves match');
+      return steps.map(({ text }) => text);
+    };
+    const good = { after: 80, alternative: 50 };
+    equal(show(MORPHY, { ply: 31, ...good }, { accepted: { score: mate('w', 1), best: 'd1d8', line: ['d1d8'] } }),
+      ['16. Qb8+ offers the queen. What if Black takes it?', 'Black takes the queen with 16... Nxb8.', 'White gives checkmate with 17. Rd8.']);
+    equal(show(FISCHER, { ply: 22, ...good }, { accepted: { score: { cp: -300 }, best: 'f6e4', line: ['f6e4', 'h2h3', 'e4c5', 'd4c5', 'a7a6'] } }), [
+      '11... Na4 offers the knight. What if White takes it?',
+      'White takes the knight with 12. Nxa4.', 'Black takes a pawn with 12... Nxe4.', 'White plays 13. h3.',
+      'Black takes the queen with 13... Nxc5.',
+      'White takes a knight with 14. dxc5. Black has the material back. Black is winning (\u22123.0).',
+    ], 'stops once no captures are left');
+    equal(show(MORPHY, { ply: 31, ...good }), [], 'Stockfish has not looked at it yet');
+    equal(show('1. e4', { after: 60, alternative: 55 }), [], 'not a move to praise');
+    equal(show('1. e4', { before: 60, after: 30, best: false }), [], 'a bad move');
+
+    // Great because everything else loses the knight, and because it wins a rook.
+    equal(show(ONE_RETREAT, { after: 50, alternative: { cp: -500 } }, { other: ['h1g1', 'g7a1', 'g1f1'] }), [
+      '1. Nc2 is the only move this good. What if White plays something else?', 'The next best move was 1. Kg1.',
+      'Black takes a knight with 1... Bxa1. Black is winning (\u22125.0). After 1. Nc2, the game is about level (0.0).',
+    ]);
+    const free = withFEN('4k3/8/8/3r4/8/2N5/7P/4K3 w - - 0 1', '1. Nxd5');
+    equal(show(free, { after: { cp: 500 }, alternative: { cp: 0 } }, { line: ['e8d7', 'e1d2'], other: ['h2h3'] }), [
+      '1. Nxd5 is the only move this good. Here is what it leads to.',
+      'Black plays 1... Kd7. White is winning (+5.0). After the next best move, 1. h3, the game is about level (0.0).',
+    ]);
+    equal(show('1. e4', { after: { cp: 80 }, alternative: { cp: -40 } }, { other: ['a2a3'] }).pop(),
+      'The next best move was 1. a3. The game is about level (\u22120.4). After 1. e4, it\'s +0.8.');
+    equal(show(STALEMATE_TRICK, { after: 50, alternative: 5 }), ['1... Rh8 offers the rook. What if White takes it?',
+      "White takes the rook with 2. Kxh8. That's stalemate, so the game is a draw."]);
+    equal(show(PROMOTIONS.stalemate, { after: 95 }),
+      ['1. c8=R makes a rook. What if it were a queen?', "Here White makes a queen instead. That's stalemate, so the game is a draw."]);
+    equal(show(PROMOTIONS.mate, { after: mate('w', 0) })[1], "Here White makes a queen instead. It isn't checkmate.");
+    equal(show(PROMOTIONS.escape, { after: 80, queen: escapeLine }).slice(1), ['Here White makes a queen instead.',
+      'Black plays 1... Nd6+.', 'White plays 2. Kd5.',
+      'Black takes the queen with 2... Nxe8. The game is about level (\u22121.0). After 1. e8=N, White is winning (+3.8).']);
   });
   test('explanations: underpromotions', () => {
     const why = (pgn, options) => ChessAnalysis.explain(judged(pgn, options));

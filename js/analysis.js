@@ -451,7 +451,7 @@ const ChessAnalysis = (() => {
       const hopeful = others.length > 0 && (isSacrifice(node) || !isObvious(node));
       return hopeful ? [ask('alternative', node.parent, others)] : [];
     }
-    if (rating === 'brilliant' && !isUnderpromotion(node) && !node.extra.accepted) {
+    if (rating === 'brilliant' && !(isUnderpromotion(node) && underpromotionReason(node)) && !node.extra.accepted) {
       const taken = acceptance(node).node;
       if (!ChessEngine.status(taken.position).over) return [ask('accepted', taken)];
     }
@@ -581,6 +581,7 @@ const ChessAnalysis = (() => {
       ? `Gives up ${a(move.captured.type)}${captured ? ` for ${a(captured.type)}` : ''}` : 'Gives up material';
     const ifTaken = `${gift}. If ${COLORS[node.position.turn]} ${isPiece ? 'takes it' : 'accepts'}`;
 
+    if (ChessEngine.status(taken.position).reason === 'stalemate') return `${ifTaken}, it's stalemate, so the game is a draw.`;
     const { accepted } = node.extra;
     if (accepted) {
       const { score, best, line } = accepted;
@@ -643,6 +644,138 @@ const ChessAnalysis = (() => {
     }
     return `A queen would be much weaker here${reply ? ` because of ${numbered(queened, reply)}` : ''}.`;
   }
+
+  // ---- Showing why on the board ----
+
+  const MAX_SHOWN = 9; // moves of one line
+  const UNCLEAR = 5; // the same, when nothing is won or lost along the way
+
+  // Shows step by step why a move was brilliant or great, as [{ position, move, score,
+  // text }], where move led to position. The first step is the move itself. Empty for
+  // other moves, and while Stockfish still has questions to answer.
+  function walkthrough(node) {
+    const { rating } = review(node) || {};
+    if (!['brilliant', 'great'].includes(rating) || extraQuestions(node).length > 0) return [];
+    const [text, steps] = rating === 'great' ? walkGreat(node)
+      : isUnderpromotion(node) && underpromotionReason(node) ? walkUnderpromotion(node) : walkSacrifice(node);
+    if (steps.length === 0) return [];
+    const { position, move, result } = node;
+    return [{ position, move, score: result.score, text }, ...steps];
+  }
+
+  const playedAs = (node) => numbered(node.parent.position, node.san);
+
+  // What happens if the piece is taken.
+  function walkSacrifice(node) {
+    const { position, parent, move, extra } = node;
+    const color = parent.position.turn;
+    const before = leadBefore(node);
+    const { move: take, node: taken } = acceptance(node);
+    const { score, line } = finalResult(taken.position) || extra.accepted;
+    const gift = NAMES[take.captured.type];
+    const [san] = lineToSan(position, [ChessNotation.toUci(take)]);
+    const steps = [
+      { position: taken.position, move: take, score, text: `${COLORS[position.turn]} takes the ${gift} with ${numbered(position, san)}.` },
+      ...follow(taken.position, line, score, color, (lead) => lead >= before),
+    ];
+    const { position: end } = steps[steps.length - 1];
+    conclude(steps, balance(end, color) >= before ? `${COLORS[color]} has the material back.`
+      : leadAfter(end, [], color) >= before ? `${COLORS[color]} can now win the material back.` : '');
+    const trade = move.captured ? ` for ${a(move.captured.type)}` : '';
+    return [`${playedAs(node)} offers the ${gift}${trade}. What if ${COLORS[position.turn]} takes it?`, steps];
+  }
+
+  // What the move wins, or else what goes wrong after the next best one.
+  function walkGreat(node) {
+    const { position, parent, result, extra } = node;
+    const color = parent.position.turn;
+    const before = leadBefore(node);
+    const { score, line } = extra.alternative;
+    const [san] = lineToSan(parent.position, line.slice(0, 1));
+    if (!san) return ['', []];
+    const other = numbered(parent.position, san);
+
+    const lost = leadAfter(parent.position, line, color);
+    const won = leadAfter(position, result.line, color);
+    const isWorse = score.winner ? score.winner !== color : lost < before;
+    if (!isWorse && (result.score.winner === color || won >= before + SACRIFICE)) {
+      const steps = follow(position, result.line, result.score, color, (lead) => lead >= won);
+      if (steps.length > 0) conclude(steps, '', { after: `the next best move, ${other}`, score });
+      return [`${playedAs(node)} is the only move this good. Here is what it leads to.`, steps];
+    }
+    const steps = follow(parent.position, line, score, color, (lead) => lost < before && lead <= lost);
+    steps[0].text = `The next best move was ${other}.`;
+    conclude(steps, '', { after: playedAs(node), score: result.score });
+    return [`${playedAs(node)} is the only move this good. What if ${COLORS[color]} plays something else?`, steps];
+  }
+
+  // What would have happened with a queen.
+  function walkUnderpromotion(node) {
+    const { parent, move, result, extra } = node;
+    const color = parent.position.turn;
+    const position = queenInstead(node);
+    const reason = underpromotionReason(node);
+    const { score, line } = finalResult(position) || extra.queen || { score: null, line: [] };
+    const queen = { position, move: { ...move, promotion: 'q' }, score, text: `Here ${COLORS[color]} makes a queen instead.` };
+    const steps = [queen];
+    if (reason === 'stalemate') conclude(steps);
+    else if (reason === 'checkmate') queen.text += " It isn't checkmate.";
+    else {
+      const before = leadBefore(node);
+      steps.push(...follow(position, line.slice(1), score, color, (lead) => lead <= before));
+      conclude(steps, '', { after: playedAs(node), score: result.score });
+    }
+    return [`${playedAs(node)} makes a ${NAMES[move.promotion]}. What if it were a queen?`, steps];
+  }
+
+  // Steps through a line of play until it has made its point: checkmate, or a lead in
+  // pawns for this player that isEnough. That is best once no captures are left that
+  // would change it, or else as soon as those captures would bring it about.
+  function follow(position, line, score, color, isEnough) {
+    const played = playLine(position, line.slice(0, MAX_SHOWN));
+    const settled = played.map(({ after }) => leadAfter(after, [], color));
+    const quiet = settled.findIndex((lead, i) => isEnough(lead) && balance(played[i].after, color) === lead);
+    const point = quiet >= 0 ? quiet : settled.findIndex(isEnough);
+    const count = isMate(score) ? played.length : point >= 0 ? point + 1 : UNCLEAR;
+    let from = position;
+    let left = score; // counts down to checkmate
+    return played.slice(0, count).map(({ move, after }) => {
+      const [san] = lineToSan(from, [ChessNotation.toUci(move)]);
+      const ended = finalResult(after);
+      if (ended) left = ended.score;
+      else if (from.turn === left.winner) left = { ...left, mate: Math.max(1, left.mate - 1) };
+      const did = left.mate === 0 ? 'gives checkmate with' : move.captured ? `takes ${a(move.captured.type)} with` : 'plays';
+      const text = `${COLORS[from.turn]} ${did} ${numbered(from, san.replace('#', ''))}.`;
+      from = after;
+      return { position: after, move, score: left, text };
+    });
+  }
+
+  // Finishes the last step by saying who is better, unless it was checkmate. other is
+  // another way it could have gone, to compare with: { after, score }.
+  function conclude(steps, first = '', other = null) {
+    const last = steps[steps.length - 1];
+    if (last.score.mate === 0) return;
+    const add = (text) => { last.text += ` ${text}`; };
+    if (first) add(first);
+    if (ChessEngine.status(last.position).reason === 'stalemate') add("That's stalemate, so the game is a draw.");
+    else {
+      const words = inWords(last.score);
+      add(`${words[0].toUpperCase()}${words.slice(1)}${numberFor(last.score)}.`);
+    }
+    if (!other) return;
+    const isSame = !isMate(other.score) && inWords(other.score) === inWords(last.score);
+    add(`After ${other.after}, ${isSame ? `it's ${scoreText(other.score)}` : inWords(other.score) + numberFor(other.score)}.`);
+  }
+
+  function inWords(score) {
+    if (isMate(score)) return describeScore(score);
+    const chance = winPercent(score);
+    const best = Math.max(chance, 100 - chance);
+    const leader = COLORS[chance >= 50 ? 'w' : 'b'];
+    return best >= WINNING ? `${leader} is winning` : best > LEVEL[1] ? `${leader} is ahead` : 'the game is about level';
+  }
+  const numberFor = (score) => (isMate(score) ? '' : ` (${scoreText(score)})`);
 
   // Arrows that show why a move was brilliant or bad, as [{ from, to, kind }]. kind is
   // 'danger' for the opponent's moves and 'reward' for the player's own. Empty if
@@ -736,6 +869,6 @@ const ChessAnalysis = (() => {
   return {
     whiteScore, winPercent, rate, moveAccuracy, gameAccuracy,
     createTree, uciPosition, finalResult, keepMates, review, closeCalls, mistakes, lineToSan,
-    scoreText, describeScore, writeLine, materialAfter, isSacrifice, isObvious, extraQuestions, explain, openingOf, whyArrows,
+    scoreText, describeScore, writeLine, materialAfter, isSacrifice, isObvious, extraQuestions, explain, openingOf, whyArrows, walkthrough,
   };
 })();

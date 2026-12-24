@@ -30,6 +30,7 @@
   let engine = null; // for single positions, started when first needed
   let progress = null; // an unfinished result for the current position
   let practice = null;
+  let why = null; // the steps being shown to explain a good move: { steps, index }
   let openedGame = null; // as read from the PGN, for exporting
   let players = null; // { w: { name, rating, score }, b: ... } once a game is open
   let walkTimer = null;
@@ -39,10 +40,12 @@
 
   let legal = { position: null, moves: [] }; // the board asks about every square
   const board = ChessBoard.create($('board'), {
-    getView: () => ({ position: current.position, lastMove: current.move, label: boardLabel() }),
+    getView: () => (why && why.index > 0
+      ? { position: why.steps[why.index].position, lastMove: why.steps[why.index].move }
+      : { position: current.position, lastMove: current.move, label: boardLabel() }),
     movesFrom(sq) {
       const waiting = practice !== null && practice.state !== 'guess';
-      if (view === 'load' || waiting || job) return [];
+      if (view === 'load' || waiting || job || why) return [];
       if (legal.position !== current.position) {
         legal = { position: current.position, moves: ChessEngine.legalMoves(current.position) };
       }
@@ -64,6 +67,7 @@
 
   function setView(name) {
     view = name;
+    if (name !== 'review') why = null;
     for (const other of ['load', 'review', 'practice']) $(`${other}-view`).hidden = other !== name;
     document.querySelector('.steps').classList.toggle('practising', name !== 'review');
     $('eval-bar').classList.toggle('concealed', name !== 'review' || job !== null);
@@ -509,6 +513,7 @@
 
   function goTo(node) {
     current = node;
+    why = null;
     progress = null;
     if (engine) engine.cancel();
     if (view === 'review') analyzeCurrent();
@@ -518,6 +523,11 @@
 
   function step(where) {
     if (view !== 'review' || job) return;
+    if (why) {
+      const last = why.steps.length - 1;
+      showStep({ first: 0, back: why.index - 1, forward: why.index + 1, last }[where]);
+      return;
+    }
     const { main } = tree;
     if (where === 'first') goTo(main[0]);
     else if (where === 'last') goTo(main[main.length - 1]);
@@ -532,6 +542,7 @@
   document.addEventListener('keydown', (event) => {
     if (event.altKey || event.ctrlKey || event.metaKey || event.defaultPrevented) return;
     if (event.target.closest('input, textarea, select, dialog')) return;
+    if (event.key === 'Escape' && why) closeWhy();
     const where = { ArrowLeft: 'back', ArrowRight: 'forward', Home: 'first', End: 'last' }[event.key];
     if (!where || view !== 'review') return;
     event.preventDefault();
@@ -551,6 +562,48 @@
     while (!node.inGame) node = node.parent;
     goTo(node);
   });
+
+  // ---- Showing why a move was good ----
+
+  function showStep(index) {
+    if (index < 0 || index >= why.steps.length) return;
+    why.index = index;
+    board.reset();
+    renderPosition();
+  }
+
+  $('show-why').addEventListener('click', () => {
+    why = { steps: ChessAnalysis.walkthrough(current), index: 0 };
+    showStep(1);
+    // On a phone the button can be a long way below the board.
+    if ($('board').getBoundingClientRect().top < 0) $('board').scrollIntoView();
+    $(why.steps.length > 2 ? 'why-next' : 'why-done').focus();
+  });
+  $('why-back').addEventListener('click', () => step('back'));
+  $('why-next').addEventListener('click', () => {
+    step('forward');
+    if ($('why-next').disabled) $('why-done').focus();
+  });
+  $('why-done').addEventListener('click', closeWhy);
+
+  function closeWhy() {
+    goTo(current);
+    $('show-why').focus({ preventScroll: true }); // the board stays in view
+  }
+
+  function renderWhy() {
+    const { steps, index } = why;
+    const { score, text } = steps[index];
+    ChessEvalBar.show(score && { score }, board.flipped);
+    board.setArrow(null);
+    const isLast = index === steps.length - 1;
+    $('why-text').textContent = text;
+    $('why-count').textContent = `Step ${index + 1} of ${steps.length}`;
+    $('why-back').disabled = $('first').disabled = $('back').disabled = index === 0;
+    $('why-next').disabled = $('forward').disabled = $('last').disabled = isLast;
+    $('why-done').classList.toggle('primary', isLast);
+    $('why-next').classList.toggle('primary', !isLast);
+  }
 
   // ---- Drawing the analysis ----
 
@@ -601,6 +654,12 @@
 
   // The parts that change while Stockfish is thinking about the current position.
   function renderPosition() {
+    $('comment').hidden = why !== null;
+    $('why').hidden = why === null;
+    if (why) {
+      renderWhy();
+      return;
+    }
     const result = job ? null : current.result || progress;
     ChessEvalBar.show(result, board.flipped);
     if (view !== 'review') {
@@ -611,8 +670,8 @@
     const best = result && result.best
       ? ChessNotation.fromUci(result.best, ChessEngine.legalMoves(current.position)) : null;
     // For a brilliant or bad move, why it was one matters more than what comes next.
-    const why = job ? [] : ChessAnalysis.whyArrows(current);
-    if (why.length > 0) board.setArrows(why);
+    const reasons = job ? [] : ChessAnalysis.whyArrows(current);
+    if (reasons.length > 0) board.setArrows(reasons);
     else board.setArrow(best);
     renderVerdict(result);
 
@@ -656,6 +715,7 @@
     const reason = ChessAnalysis.explain(current);
     $('reason').textContent = reason;
     $('reason').hidden = !reason;
+    $('show-why').hidden = job !== null || ChessAnalysis.walkthrough(current).length === 0;
 
     // After a poor move, show how it is punished and what would have been better;
     // otherwise what comes next.
