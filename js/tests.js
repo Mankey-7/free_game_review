@@ -402,6 +402,11 @@
     equal(rate(mate('w', 2), mate('w', 5), 'w'), null, 'slower mate');
     equal(rate(mate('b', 2), mate('b', 1), 'w'), null, 'already lost');
     equal(rate({ cp: 50 }, mate('w', 0), 'w'), null, 'giving mate');
+    equal(rate(mate('w', 1), mate('w', 3), 'w'), 'miss', 'mate in one put off');
+    equal(rate(mate('b', 1), { cp: -900 }, 'b'), 'miss', 'mate in one missed, still winning');
+    equal(rate(mate('w', 1), { cp: 0 }, 'w'), 'blunder', 'mate in one missed and the win gone');
+    equal(rate(mate('w', 1), mate('w', 0), 'w'), null, 'mate in one played');
+    equal(rate(mate('b', 1), { cp: 300 }, 'w'), null, 'let off by the opponent');
   });
   test('accuracy of a move', () => {
     near(ChessAnalysis.moveAccuracy(50, 60), 100);
@@ -507,6 +512,23 @@
   }
   const labelOf = (pgn, options) => ChessAnalysis.review(judged(pgn, options)).rating;
 
+  test('a move as good as the first choice is best too', () => {
+    const label = (before, after, pgn = '1. e4') => {
+      const node = judged(pgn, { before: 50, after: 50, best: false });
+      node.parent.result.score = before;
+      node.result.score = after;
+      const { label: name, isBest } = ChessAnalysis.review(node);
+      return [name, isBest];
+    };
+    equal(label({ cp: 30 }, { cp: 30 }), ['best', false]);
+    equal(label({ cp: 30 }, { cp: 20 }), ['excellent', false]);
+    equal(label({ cp: -30 }, { cp: -40 }, '1. e4 e5'), ['best', false], 'for Black');
+    equal(label({ cp: 3000 }, { cp: 1500 }), ['excellent', false], 'winning either way, but less');
+    equal(label(mate('w', 4), mate('w', 3)), ['best', false], 'just as quick');
+    equal(label(mate('w', 4), mate('w', 4)), ['excellent', false], 'a move slower');
+    equal(label(mate('b', 3), mate('b', 3)), ['best', false], 'holds out as long');
+    equal(label(mate('b', 3), mate('b', 1)), ['excellent', false], 'mated sooner');
+  });
   test('material is counted after captures play out', () => {
     const count = (pgn, ply) => {
       const { main } = treeOf(pgn);
@@ -570,7 +592,8 @@
     equal(label('1. e4 d5 2. Bb5+ c6', { after: 60 }), 'best', 'one of several answers to a check');
     equal(label('1. e4', { after: 60 }), 'best');
     equal(label('1. e4', { before: 60, after: 58.1, best: false }), 'excellent');
-    equal(label('1. e4', { before: 60, after: 57.9, best: false }), 'good');
+    equal(label('1. e4', { before: 60, after: 56.1, best: false }), 'excellent');
+    equal(label('1. e4', { before: 60, after: 55.9, best: false }), 'good');
     equal(label('1. e4', { before: 60, after: 55.1, best: false }), 'good');
     equal(label('1. e4', { before: 60, after: 54.9, best: false }), 'inaccuracy');
   });
@@ -839,7 +862,7 @@
     equal(text.split('\n\n')[1].split('\n').every((line) => line.length <= 80), true, 'short lines');
     const black = treeOf(withFEN('6k1/8/8/8/8/8/8/K6R b - - 0 5', 'Kf7'));
     black.main.forEach((node) => { node.result = { score: { cp: 900 }, best: 'g8g7', line: [] }; });
-    equal(ChessExport.toPGN(black, {}, '*').includes('5... Kf7 {[%eval 9.00] excellent'), true, 'Black to start');
+    equal(ChessExport.toPGN(black, {}, '*').includes('5... Kf7 {[%eval 9.00] best'), true, 'Black to start');
   });
 
   // ---- Reading Stockfish's answers ----

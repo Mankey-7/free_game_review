@@ -27,7 +27,7 @@ const ChessExport = (() => {
     };
     const review = ChessAnalysis.review(node);
     const parts = [`${evalOf(result.score)}${labelOf(node)}, ${chance(parent.result)} to ${chance(result)}`];
-    if (!review.isBest && review.bestSan) parts.push(`Better: ${review.bestSan}`);
+    if (review.label !== 'best' && !review.isBest && review.bestSan) parts.push(`Better: ${review.bestSan}`);
     if (review.isBad) {
       const line = ChessAnalysis.lineToSan(node.position, result.line.slice(0, LINE_LENGTH));
       if (line.length > 0) parts.push(`Then: ${line.join(' ')}`);

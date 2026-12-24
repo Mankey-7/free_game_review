@@ -22,6 +22,7 @@ const ChessAnalysis = (() => {
 
   // What it takes to earn a good label, in points of win chance unless noted.
   const NEARLY_BEST = 2;
+  const EXCELLENT = 4; // still a fine move, but not good enough for praise
   const GREAT_LEAD = 10; // over every other move, so each of those would be a mistake
   const BRILLIANT_LEAD = 5; // over every other move, or the sacrifice was for nothing
   const HOLDING = 45; // a good move may not leave you worse off than this
@@ -62,13 +63,14 @@ const ChessAnalysis = (() => {
 
   const winPercentFor = (score, color) => (color === 'w' ? winPercent(score) : 100 - winPercent(score));
 
-  // Returns 'inaccuracy', 'mistake', 'blunder', or null for a sound move by color.
+  // Returns 'inaccuracy', 'mistake', 'blunder', 'miss', or null for a sound move by color.
   // A forced checkmate counts like a very big lead, so missing one hardly matters if
-  // the position stays just as winning.
+  // the position stays just as winning. Only checkmate on the spot is always a 'miss'.
   function rate(before, after, color) {
     const lost = winPercentFor(before, color) - winPercentFor(after, color);
-    const cutoff = CUTOFFS.find(([points]) => lost >= points);
-    return cutoff ? cutoff[1] : null;
+    const [, rating] = CUTOFFS.find(([points]) => lost >= points) || [0, null];
+    const missedMate = before.winner === color && before.mate === 1 && after.mate !== 0;
+    return missedMate && !['mistake', 'blunder'].includes(rating) ? 'miss' : rating;
   }
 
   // ---- Accuracy ----
@@ -241,6 +243,16 @@ const ChessAnalysis = (() => {
   const isBest = (node) => ChessNotation.toUci(node.move) === node.parent.result.best;
   const isAnalyzed = (node) => Boolean(node.parent && node.parent.result && node.result);
 
+  // Not Stockfish's first choice, but no worse by its own count.
+  function isTie(node) {
+    const color = node.parent.position.turn;
+    const [before, after] = [node.parent.result.score, node.result.score];
+    if (isMate(before) !== isMate(after)) return false;
+    if (!isMate(before)) return (color === 'w' ? after.cp - before.cp : before.cp - after.cp) >= 0;
+    if (before.winner !== after.winner) return false;
+    return before.winner === color ? after.mate < before.mate : after.mate >= before.mate;
+  }
+
   // The win chances around a move, for the player who made it.
   function chances(node) {
     const color = node.parent.position.turn;
@@ -323,8 +335,9 @@ const ChessAnalysis = (() => {
     const inBook = node.isBook && rating !== 'blunder';
     if (inBook) rating = null;
     // The only legal move deserves neither praise nor blame.
-    const quiet = otherMoves(node).length === 0 ? 'forced' : isBest(node) ? 'best'
-      : isSound(node) ? 'excellent' : 'good';
+    const { before, after } = chances(node);
+    const quiet = otherMoves(node).length === 0 ? 'forced' : isBest(node) || isTie(node) ? 'best'
+      : before - after <= EXCELLENT ? 'excellent' : 'good';
     return {
       rating,
       label: inBook ? 'book' : rating || quiet,

@@ -561,8 +561,8 @@
       parts.push(badge('book'), `${moveLabel(current)} is a book move.`);
     } else if (review.label === 'forced') {
       parts.push(badge('forced'), `${moveLabel(current)} was forced. It was the only legal move.`);
-    } else if (review.isBest) {
-      parts.push(badge('best'), `${moveLabel(current)} is the best move.`);
+    } else if (review.label === 'best') {
+      parts.push(badge('best'), `${moveLabel(current)} is ${review.isBest ? 'the best move' : 'as good as the best move'}.`);
     } else {
       parts.push(badge(review.label), `${moveLabel(current)} is ${review.label === 'good' ? 'a good' : 'an excellent'} move.`);
     }
