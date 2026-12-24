@@ -17,7 +17,14 @@ const ChessAnalysis = (() => {
   // Points of win chance lost, worst first.
   const CUTOFFS = [[25, 'blunder'], [7.5, 'mistake'], [5, 'inaccuracy']];
   const CLOSE_CALL = 5; // points either side of a blunder that deserve a second look
-  const ACCURACY_DECAY = 0.18; // how fast a move's accuracy falls with each point lost
+  // Accuracy, tuned on 812 scores that Chess.com gave to games of 15 players and their
+  // opponents. Leaving out any one player gave the same numbers.
+  const ACCURACY = {
+    flatter: 0.6, // win chances react less to a lead, as they do between people
+    free: 1, // points a move may lose at no cost
+    decay: 0.18, // how fast a move's accuracy falls with each further point
+    power: 0.35, // below 1, so that bad moves hurt more than in a plain average
+  };
   const BAD = ['miss', 'inaccuracy', 'mistake', 'blunder'];
 
   // What it takes to earn a good label, in points of win chance unless noted.
@@ -57,12 +64,13 @@ const ChessAnalysis = (() => {
   }
 
   // White's chance of winning, from 0 to 100.
-  function winPercent(score) {
+  function winPercent(score, steepness = 1) {
     const cp = isMate(score) ? (score.winner === 'w' ? CP_LIMIT : -CP_LIMIT) : clamp(score.cp, -CP_LIMIT, CP_LIMIT);
-    return 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * cp)) - 1);
+    return 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * steepness * cp)) - 1);
   }
 
-  const winPercentFor = (score, color) => (color === 'w' ? winPercent(score) : 100 - winPercent(score));
+  const winPercentFor = (score, color, steepness) =>
+    (color === 'w' ? winPercent(score, steepness) : 100 - winPercent(score, steepness));
 
   // Returns 'inaccuracy', 'mistake', 'blunder', 'miss', or null for a sound move by color.
   // A forced checkmate counts like a very big lead, so missing one hardly matters if
@@ -76,21 +84,21 @@ const ChessAnalysis = (() => {
 
   // ---- Accuracy ----
 
-  // Both chances are for the player who moved. An excellent move is as good as the best.
-  const moveAccuracy = (before, after) => 100 * Math.exp(-ACCURACY_DECAY * Math.max(0, before - after - NEARLY_BEST));
+  // Both chances are for the player who moved.
+  const moveAccuracy = (before, after) => 100 * Math.exp(-ACCURACY.decay * Math.max(0, before - after - ACCURACY.free));
 
-  // Takes the score of every position in order. Averaging square roots makes bad moves
+  // Takes the score of every position in order. Averaging powers below 1 makes bad moves
   // hurt more than a plain average would, without one disaster ruining a good game.
-  // Tuned on 20 games that Chess.com had given accuracy scores.
   function gameAccuracy(scores, startColor) {
-    const roots = { w: [], b: [] };
+    const { flatter, power } = ACCURACY;
+    const moves = { w: [], b: [] };
     for (let i = 1; i < scores.length; i++) {
       const color = (i % 2 === 1) === (startColor === 'w') ? 'w' : 'b';
-      const accuracy = moveAccuracy(winPercentFor(scores[i - 1], color), winPercentFor(scores[i], color));
-      roots[color].push(Math.sqrt(Math.max(1, accuracy)));
+      const [before, after] = [scores[i - 1], scores[i]].map((score) => winPercentFor(score, color, flatter));
+      moves[color].push(Math.max(1, moveAccuracy(before, after)) ** power);
     }
-    const overall = (list) => (list.length > 0 ? Math.min(100, mean(list) ** 2) : null);
-    return { w: overall(roots.w), b: overall(roots.b) };
+    const overall = (list) => (list.length > 0 ? Math.min(100, mean(list) ** (1 / power)) : null);
+    return { w: overall(moves.w), b: overall(moves.b) };
   }
 
   // ---- The tree of moves ----
